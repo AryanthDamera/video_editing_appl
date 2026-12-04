@@ -126,6 +126,22 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     // Adjacent split pieces from the same source are played as one continuous Media3 item.
     // This avoids decoder/item transitions at an edit point created by Split.
     val playbackSegments = remember(project.clips) { buildPlaybackSegments(project.clips) }
+    // Keep the media playlist key independent of clip IDs so splitting a clip does not
+    // unnecessarily reset/re-prepare an otherwise identical continuous source segment.
+    val playbackMediaKey = remember(playbackSegments) {
+        playbackSegments.map { segment ->
+            PlaybackMediaKey(
+                sourceUri = segment.sourceUri,
+                sourceStartMs = segment.sourceStartMs,
+                sourceEndMs = segment.sourceEndMs,
+                isMuted = segment.clips.last().isMuted,
+                volume = segment.clips.last().volume
+            )
+        }
+    }
+    // The polling coroutine lives for the lifetime of the player; always read the newest
+    // segment mapping instead of the empty list captured when the editor first opened.
+    val currentPlaybackSegments by rememberUpdatedState(playbackSegments)
     val thumbnailCache = remember(context) { ThumbnailCache(context) }
     val selectedClip = project.clips.firstOrNull { it.id == project.selectedClipId }
     val selectedLayer = project.layers.firstOrNull { it.id == project.selectedLayerId }
@@ -176,7 +192,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         onDispose { player.release() }
     }
 
-    LaunchedEffect(playbackSegments) {
+    LaunchedEffect(playbackMediaKey) {
         if (playbackSegments.isNotEmpty()) {
             val wasPlaying = player.isPlaying
             val items = playbackSegments.map { segment ->
@@ -203,8 +219,9 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     LaunchedEffect(player) {
         while (true) {
             playing = player.isPlaying
-            if (player.mediaItemCount > 0 && player.currentMediaItemIndex in playbackSegments.indices) {
-                val segment = playbackSegments[player.currentMediaItemIndex]
+            val activePlaybackSegments = currentPlaybackSegments
+            if (player.mediaItemCount > 0 && player.currentMediaItemIndex in activePlaybackSegments.indices) {
+                val segment = activePlaybackSegments[player.currentMediaItemIndex]
                 val timelineMs = segment.startTimelineMs + player.currentPosition
                 val activeClip = timelineToSourceTimeMs(currentProject.clips, timelineMs)?.clip
                     ?: segment.clips.last()
@@ -1296,6 +1313,14 @@ private fun SelectedClipAudio(clip: VideoClip?, onChange: (VideoClip, Boolean, F
         }
     }
 }
+
+private data class PlaybackMediaKey(
+    val sourceUri: String,
+    val sourceStartMs: Long,
+    val sourceEndMs: Long,
+    val isMuted: Boolean,
+    val volume: Float
+)
 
 private data class PlaybackSegment(
     val sourceUri: String,
