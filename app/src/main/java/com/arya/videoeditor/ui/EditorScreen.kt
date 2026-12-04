@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -187,7 +188,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 val timelineMs = timelineStartForClip(currentProject.clips, index) + player.currentPosition
                 viewModel.updatePlayheadFromPlayer(timelineMs)
             }
-            delay(120L)
+            delay(50L)
         }
     }
 
@@ -567,7 +568,7 @@ private fun TimelinePanel(
                 if (kotlin.math.abs(target - scroll.value) > 3) {
                     autoScrolling = true
                     try {
-                        scroll.animateScrollTo(target, animationSpec = tween(durationMillis = 90))
+                        scroll.animateScrollTo(target, animationSpec = tween(durationMillis = 50, easing = LinearEasing))
                     } finally {
                         autoScrolling = false
                     }
