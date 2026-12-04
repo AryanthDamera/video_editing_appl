@@ -8,6 +8,7 @@ sealed interface EditorAction {
     data class MoveClip(val fromIndex: Int, val toIndex: Int) : EditorAction
     data class TrimClip(val clipId: String, val trimStartMs: Long, val trimEndMs: Long) : EditorAction
     data class SetClipAudio(val clipId: String, val muted: Boolean, val volume: Float) : EditorAction
+    data class ReplaceClip(val clipId: String, val replacement: VideoClip) : EditorAction
     data class SplitAtPlayhead(val newClipId: String) : EditorAction
     data object DeleteSelectedClip : EditorAction
     data class DuplicateSelectedClip(val newClipId: String) : EditorAction
@@ -84,6 +85,24 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
                     isMuted = action.muted,
                     volume = action.volume.coerceIn(0f, 1f)
                 ) else clip
+            }
+            next = project.withVideoTrack(videoTrack.copy(clips = updated))
+        }
+        is EditorAction.ReplaceClip -> {
+            val updated = videoTrack.clips.map { clip ->
+                if (clip.id != action.clipId) clip else {
+                    val replacement = action.replacement
+                    val start = clip.trimStartMs.coerceIn(0L, (replacement.sourceDurationMs - 1L).coerceAtLeast(0L))
+                    val preferredEnd = start + clip.durationMs
+                    val end = preferredEnd.coerceIn(start + 1L, replacement.sourceDurationMs.coerceAtLeast(start + 1L))
+                    replacement.copy(
+                        id = clip.id,
+                        trimStartMs = start,
+                        trimEndMs = end,
+                        isMuted = clip.isMuted,
+                        volume = clip.volume
+                    )
+                }
             }
             next = project.withVideoTrack(videoTrack.copy(clips = updated))
         }
