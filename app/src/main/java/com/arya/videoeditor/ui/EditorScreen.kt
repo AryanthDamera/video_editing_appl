@@ -52,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -583,42 +584,69 @@ private fun PreviewPanel(
             val previewWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
             val previewHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
             layers.forEach { layer ->
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .offset(
-                            x = ((layer.normalizedX - 0.5f) * maxWidth.value).dp,
-                            y = ((layer.normalizedY - 0.5f) * maxHeight.value).dp
-                        )
-                        .then(if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp)) else Modifier)
-                        .pointerInput(layer.id, layer.normalizedX, layer.normalizedY, layer.scale, layer.rotationDegrees) {
-                            var currentX = layer.normalizedX
-                            var currentY = layer.normalizedY
-                            var currentScale = layer.scale
-                            var currentRotation = layer.rotationDegrees
-                            detectTransformGestures { _, pan, zoomChange, rotationChange ->
-                                if (selectedLayerId != layer.id) onSelectLayer(layer.id)
-                                currentX = (currentX + pan.x / previewWidthPx).coerceIn(0f, 1f)
-                                currentY = (currentY + pan.y / previewHeightPx).coerceIn(0f, 1f)
-                                currentScale = (currentScale * zoomChange).coerceIn(0.25f, 4f)
-                                currentRotation = (currentRotation + rotationChange).coerceIn(-180f, 180f)
-                                onTransformLayer(layer, currentX, currentY, currentScale, currentRotation)
+                key(layer.id) {
+                    var previewX by remember(layer.id) { mutableFloatStateOf(layer.normalizedX) }
+                    var previewY by remember(layer.id) { mutableFloatStateOf(layer.normalizedY) }
+                    var previewScale by remember(layer.id) { mutableFloatStateOf(layer.scale) }
+                    var previewRotation by remember(layer.id) { mutableFloatStateOf(layer.rotationDegrees) }
+                    var isTransforming by remember(layer.id) { mutableStateOf(false) }
+                    val latestLayer by rememberUpdatedState(layer)
+                    val latestOnSelect by rememberUpdatedState(onSelectLayer)
+                    val latestOnTransform by rememberUpdatedState(onTransformLayer)
+                    LaunchedEffect(layer.normalizedX, layer.normalizedY, layer.scale, layer.rotationDegrees) {
+                        if (!isTransforming) {
+                            previewX = layer.normalizedX
+                            previewY = layer.normalizedY
+                            previewScale = layer.scale
+                            previewRotation = layer.rotationDegrees
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .offset(
+                                x = ((previewX - 0.5f) * maxWidth.value).dp,
+                                y = ((previewY - 0.5f) * maxHeight.value).dp
+                            )
+                            .graphicsLayer(scaleX = previewScale, scaleY = previewScale, rotationZ = previewRotation)
+                            .then(if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp)) else Modifier)
+                            .pointerInput(layer.id) {
+                                var currentX = latestLayer.normalizedX
+                                var currentY = latestLayer.normalizedY
+                                var currentScale = latestLayer.scale
+                                var currentRotation = latestLayer.rotationDegrees
+                                var changed = false
+                                detectTransformGestures { _, pan, zoomChange, rotationChange ->
+                                    if (selectedLayerId != layer.id) latestOnSelect(layer.id)
+                                    isTransforming = true
+                                    changed = true
+                                    currentX = (currentX + pan.x / previewWidthPx).coerceIn(0f, 1f)
+                                    currentY = (currentY + pan.y / previewHeightPx).coerceIn(0f, 1f)
+                                    currentScale = (currentScale * zoomChange).coerceIn(0.25f, 4f)
+                                    currentRotation = (currentRotation + rotationChange).coerceIn(-180f, 180f)
+                                    previewX = currentX
+                                    previewY = currentY
+                                    previewScale = currentScale
+                                    previewRotation = currentRotation
+                                }
+                                if (changed) latestOnTransform(latestLayer, currentX, currentY, currentScale, currentRotation)
+                                isTransforming = false
                             }
+                            .pointerInput(layer.id) {
+                                detectTapGestures(onTap = { latestOnSelect(layer.id) })
+                            }
+                    ) {
+                        if (layer.type == OverlayType.TEXT) {
+                            Text(
+                                text = layer.text,
+                                color = Color(layer.colorArgb),
+                                fontSize = layer.fontSizeSp.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                            )
+                        } else {
+                            OverlayImage(layer)
                         }
-                        .pointerInput(layer.id) {
-                            detectTapGestures(onTap = { onSelectLayer(layer.id) })
-                        }
-                ) {
-                    if (layer.type == OverlayType.TEXT) {
-                        Text(
-                            text = layer.text,
-                            color = Color(layer.colorArgb),
-                            fontSize = (layer.fontSizeSp * layer.scale).sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.graphicsLayer(rotationZ = layer.rotationDegrees).padding(horizontal = 5.dp, vertical = 3.dp)
-                        )
-                    } else {
-                        OverlayImage(layer)
                     }
                 }
             }
@@ -809,8 +837,15 @@ private fun TimelinePanel(
                             .background(if (laneIndex % 2 == 0) Color(0xFF20231D) else Color(0xFF1B1E19))
                     ) {
                         lane.layers.forEach { layer ->
-                            val left = (layer.startTimelineMs / 1000f * zoom).dp
-                            val width = (layer.durationMs / 1000f * zoom).coerceAtLeast(42f).dp
+                            key(layer.id) {
+                            var previewStart by remember(layer.id) { mutableStateOf(layer.startTimelineMs) }
+                            var previewEnd by remember(layer.id) { mutableStateOf(layer.endTimelineMs) }
+                            LaunchedEffect(layer.startTimelineMs, layer.endTimelineMs) {
+                                previewStart = layer.startTimelineMs
+                                previewEnd = layer.endTimelineMs
+                            }
+                            val left = (previewStart / 1000f * zoom).dp
+                            val width = ((previewEnd - previewStart) / 1000f * zoom).coerceAtLeast(42f).dp
                             Box(
                                 modifier = Modifier.offset(x = left, y = 3.dp)
                                     .width(width).height(32.dp)
@@ -832,12 +867,13 @@ private fun TimelinePanel(
                                             onDragEnd = {
                                                 if (pendingStart != layer.startTimelineMs) onMoveLayer(layer.id, pendingStart)
                                             },
-                                            onDragCancel = { pendingStart = layer.startTimelineMs },
+                                            onDragCancel = { pendingStart = layer.startTimelineMs; previewStart = layer.startTimelineMs },
                                             onDrag = { change, drag ->
                                                 change.consume()
                                                 totalDragPx += drag.x
                                                 pendingStart = (layer.startTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
                                                     .coerceIn(0L, (project.durationMs - layer.durationMs).coerceAtLeast(0L))
+                                                previewStart = pendingStart
                                             }
                                         )
                                     },
@@ -853,13 +889,14 @@ private fun TimelinePanel(
                                                 onDragEnd = {
                                                     if (pendingStart != layer.startTimelineMs) onTrimLayer(layer.id, pendingStart, layer.endTimelineMs)
                                                 },
-                                                onDragCancel = { pendingStart = layer.startTimelineMs },
+                                                onDragCancel = { pendingStart = layer.startTimelineMs; previewStart = layer.startTimelineMs },
                                                 onDrag = { change, drag ->
                                                     change.consume()
                                                     totalDragPx += drag.x
                                                     val minimumDuration = minOf(100L, layer.durationMs.coerceAtLeast(1L))
                                                     pendingStart = (layer.startTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
                                                         .coerceIn(0L, (layer.endTimelineMs - minimumDuration).coerceAtLeast(0L))
+                                                    previewStart = pendingStart
                                                 }
                                             )
                                         },
@@ -877,13 +914,14 @@ private fun TimelinePanel(
                                                 onDragEnd = {
                                                     if (pendingEnd != layer.endTimelineMs) onTrimLayer(layer.id, layer.startTimelineMs, pendingEnd)
                                                 },
-                                                onDragCancel = { pendingEnd = layer.endTimelineMs },
+                                                onDragCancel = { pendingEnd = layer.endTimelineMs; previewEnd = layer.endTimelineMs },
                                                 onDrag = { change, drag ->
                                                     change.consume()
                                                     totalDragPx += drag.x
                                                     val minimumDuration = minOf(100L, layer.durationMs.coerceAtLeast(1L))
                                                     pendingEnd = (layer.endTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
                                                         .coerceIn((layer.startTimelineMs + minimumDuration).coerceAtMost(project.durationMs), project.durationMs)
+                                                    previewEnd = pendingEnd
                                                 }
                                             )
                                         },
@@ -898,6 +936,7 @@ private fun TimelinePanel(
                                     maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 9.dp)
                                 )
+                            }
                             }
                         }
                     }
