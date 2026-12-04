@@ -909,6 +909,18 @@ private fun TimelineClipCard(
     val widthPx = with(density) { width.toPx() }
     val latestOnTrim by rememberUpdatedState(onTrim)
     var dragDistance by remember(clip.id) { mutableFloatStateOf(0f) }
+    var previewTrimStart by remember(clip.id) { mutableStateOf(clip.trimStartMs) }
+    var previewTrimEnd by remember(clip.id) { mutableStateOf(clip.trimEndMs) }
+    LaunchedEffect(clip.trimStartMs, clip.trimEndMs) {
+        previewTrimStart = clip.trimStartMs
+        previewTrimEnd = clip.trimEndMs
+    }
+    val leftHandleOffset = with(density) {
+        (((previewTrimStart - clip.trimStartMs).toFloat() / clip.durationMs.coerceAtLeast(1L)) * widthPx).toDp()
+    }
+    val rightHandleOffset = with(density) {
+        (((previewTrimEnd - clip.trimEndMs).toFloat() / clip.durationMs.coerceAtLeast(1L)) * widthPx).toDp()
+    }
 
     Box(
         modifier = Modifier.width(width).height(78.dp).padding(horizontal = 1.dp)
@@ -966,7 +978,7 @@ private fun TimelineClipCard(
                                     latestOnTrim(clip, pendingStart, clip.trimEndMs)
                                 }
                             },
-                            onDragCancel = { pendingStart = clip.trimStartMs },
+                            onDragCancel = { pendingStart = clip.trimStartMs; previewTrimStart = clip.trimStartMs },
                             onDrag = { change, drag ->
                                 change.consume()
                                 totalDragPx += drag.x
@@ -974,13 +986,14 @@ private fun TimelineClipCard(
                                 val minimumDurationMs = minOf(100L, clip.durationMs.coerceAtLeast(1L))
                                 pendingStart = (clip.trimStartMs + deltaMs)
                                     .coerceIn(0L, (clip.trimEndMs - minimumDurationMs).coerceAtLeast(0L))
+                                previewTrimStart = pendingStart
                             }
                         )
                     },
                 contentAlignment = Alignment.CenterStart
             ) {
                 Box(
-                    Modifier.padding(start = 1.dp).width(8.dp).height(38.dp)
+                    Modifier.padding(start = 1.dp).offset(x = leftHandleOffset).width(8.dp).height(38.dp)
                         .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
                         .background(Accent)
                 )
@@ -997,7 +1010,7 @@ private fun TimelineClipCard(
                                     latestOnTrim(clip, clip.trimStartMs, pendingEnd)
                                 }
                             },
-                            onDragCancel = { pendingEnd = clip.trimEndMs },
+                            onDragCancel = { pendingEnd = clip.trimEndMs; previewTrimEnd = clip.trimEndMs },
                             onDrag = { change, drag ->
                                 change.consume()
                                 totalDragPx += drag.x
@@ -1007,13 +1020,14 @@ private fun TimelineClipCard(
                                 val minimumEnd = (clip.trimStartMs + minimumDurationMs).coerceAtMost(maximumEnd)
                                 pendingEnd = (clip.trimEndMs + deltaMs)
                                     .coerceIn(minimumEnd, maximumEnd)
+                                previewTrimEnd = pendingEnd
                             }
                         )
                     },
                 contentAlignment = Alignment.CenterEnd
             ) {
                 Box(
-                    Modifier.padding(end = 1.dp).width(8.dp).height(38.dp)
+                    Modifier.padding(end = 1.dp).offset(x = rightHandleOffset).width(8.dp).height(38.dp)
                         .clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp))
                         .background(Accent)
                 )
