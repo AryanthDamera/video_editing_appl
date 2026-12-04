@@ -59,11 +59,12 @@ class EditorProjectSerializationTest {
 
     @Test
     fun olderProjectWithoutNewTrackingFieldsUsesSafeDefaults() {
-        val legacy = """{"id":"legacy-project","name":"Old project"}"""
+        val legacy = """{"id":"legacy-project","name":"Old project","tracks":[{"id":"overlays","name":"Overlays","kind":"OVERLAY","layers":[{"name":"Legacy title","startTimelineMs":0,"endTimelineMs":1000}]}]}"""
 
         val decoded = json.decodeFromString<EditorProject>(legacy)
 
         assertEquals("legacy-project", decoded.id)
         assertNull(decoded.layers.firstOrNull()?.trackingClipId)
+        assertEquals(emptyList<TrackingSample>(), decoded.layers.first().trackingSamples)
     }
 }
