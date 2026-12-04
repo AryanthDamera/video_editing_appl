@@ -288,24 +288,23 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     }
                 },
                 onReplace = {
-                    when (selectedLayer?.type) {
-                        OverlayType.IMAGE -> {
-                            replacingImageLayerId = selectedLayer.id
-                            imagePicker.launch(arrayOf("image/*"))
-                        }
-                        OverlayType.TEXT -> {
-                            editingLayerId = selectedLayer.id
-                            textDraft = selectedLayer.text
-                            showTextDialog = true
-                        }
-                        null -> {
-                            if (activeVideoClip != null) {
-                                if (project.selectedClipId != activeVideoClip.id) {
-                                    viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
-                                }
-                                replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    if (selectedLayer != null) {
+                        when (selectedLayer.type) {
+                            OverlayType.IMAGE -> {
+                                replacingImageLayerId = selectedLayer.id
+                                imagePicker.launch(arrayOf("image/*"))
+                            }
+                            OverlayType.TEXT -> {
+                                editingLayerId = selectedLayer.id
+                                textDraft = selectedLayer.text
+                                showTextDialog = true
                             }
                         }
+                    } else if (activeVideoClip != null) {
+                        if (project.selectedClipId != activeVideoClip.id) {
+                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
+                        }
+                        replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                     }
                 },
                 replaceLabel = if (selectedLayer?.type == OverlayType.TEXT) "Edit" else "Replace"
