@@ -80,6 +80,7 @@ import com.arya.videoeditor.data.ThumbnailCache
 import com.arya.videoeditor.data.VideoClip
 import com.arya.videoeditor.data.timelineStartForClip
 import com.arya.videoeditor.data.timelineToSourceTimeMs
+import com.arya.videoeditor.data.positionAt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -98,6 +99,7 @@ private val MutedText = Color(0xFFAEB3A7)
 fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val project by viewModel.project.collectAsState()
     val currentProject by rememberUpdatedState(project)
+    val trackingInProgress by viewModel.isTracking.collectAsState()
     val context = LocalContext.current
     val player = remember(context) { ExoPlayer.Builder(context).build() }
     var playing by remember { mutableStateOf(false) }
@@ -177,7 +179,16 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 player = player,
                 hasVideo = project.clips.isNotEmpty(),
                 isPlaying = playing,
-                layers = project.layers.filter { it.isVisibleAt(project.playheadMs) },
+                layers = project.layers.filter { it.isVisibleAt(project.playheadMs) }.map { layer ->
+                    val sourcePosition = timelineToSourceTimeMs(project.clips, project.playheadMs)
+                    val tracked = sourcePosition?.let {
+                        positionAt(layer, it.clip.id, it.sourceTimeMs)
+                    }
+                    if (tracked != null) layer.copy(
+                        normalizedX = tracked.normalizedX,
+                        normalizedY = tracked.normalizedY
+                    ) else layer
+                },
                 selectedLayerId = project.selectedLayerId,
                 onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
                 onTransformLayer = { layer, x, y ->
@@ -271,6 +282,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 onSplit = { viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString())) },
                 onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString())) },
                 onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedLayer) },
+                onTrack = viewModel::trackSelectedLayer,
+                isTracking = trackingInProgress,
                 canSplit = project.layers.firstOrNull { it.id == project.selectedLayerId }?.let {
                     project.playheadMs > it.startTimelineMs && project.playheadMs < it.endTimelineMs
                 } == true
@@ -773,6 +786,8 @@ private fun SelectedOverlayControls(
     onSplit: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
+    onTrack: () -> Unit,
+    isTracking: Boolean,
     canSplit: Boolean
 ) {
     if (layer == null) return
@@ -795,10 +810,19 @@ private fun SelectedOverlayControls(
         } else {
             Text("Image overlay", color = Color.White, fontSize = 12.sp)
         }
+        Text(
+            text = if (layer.trackingSamples.isNotEmpty()) "Tracking data: ${layer.trackingSamples.count { !it.lost }} points" else "Place this overlay over an object, then track it",
+            color = MutedText,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(top = 5.dp)
+        )
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            TextButton(onClick = onTrack, enabled = !isTracking) {
+                Text(if (isTracking) "Tracking…" else "Track object")
+            }
             TextButton(onClick = onSplit, enabled = canSplit) { Text("Split") }
             TextButton(onClick = onDuplicate) { Text("Duplicate") }
             TextButton(onClick = onDelete) { Text("Delete", color = Color(0xFFFF8A80)) }
