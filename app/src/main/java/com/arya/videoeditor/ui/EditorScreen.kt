@@ -115,6 +115,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     var showTextDialog by remember { mutableStateOf(false) }
     var textDraft by remember { mutableStateOf("Text") }
     var editingLayerId by remember { mutableStateOf<String?>(null) }
+    var replacingImageLayerId by remember { mutableStateOf<String?>(null) }
     val timelineScroll = rememberScrollState()
     val thumbnailCache = remember(context) { ThumbnailCache(context) }
 
@@ -137,8 +138,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            val selectedLayer = project.layers.firstOrNull { it.id == project.selectedLayerId }
-            if (selectedLayer?.type == OverlayType.IMAGE) {
+            val selectedLayer = project.layers.firstOrNull { it.id == replacingImageLayerId && it.type == OverlayType.IMAGE }
+            if (selectedLayer != null) {
                 val displayName = context.contentResolver.query(
                     uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
                 )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "Image"
@@ -264,7 +265,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
                 ) { Text("＋ Text") }
                 Button(
-                    onClick = { imagePicker.launch(arrayOf("image/*")) },
+                    onClick = { replacingImageLayerId = null; imagePicker.launch(arrayOf("image/*")) },
                     enabled = project.durationMs > 0L,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = Color.White)
@@ -318,7 +319,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 onReplace = {
                     val layer = project.layers.firstOrNull { it.id == project.selectedLayerId }
                     when (layer?.type) {
-                        OverlayType.IMAGE -> imagePicker.launch(arrayOf("image/*"))
+                        OverlayType.IMAGE -> { replacingImageLayerId = layer.id; imagePicker.launch(arrayOf("image/*")) }
                         OverlayType.TEXT -> {
                             editingLayerId = layer.id
                             textDraft = layer.text
