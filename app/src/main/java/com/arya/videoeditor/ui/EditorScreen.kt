@@ -605,7 +605,6 @@ private fun OverlayImage(layer: OverlayLayer) {
     }
 }
 
-@Composable
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TimelineToolButton(symbol: String, label: String, enabled: Boolean, onClick: () -> Unit) {
