@@ -615,7 +615,66 @@ private fun PreviewPanel(
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.Black),
+            modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.Black)
+                .pointerInput(selectedLayerId) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val target = layers.firstOrNull { it.id == selectedLayerId }
+                        if (target == null) {
+                            do {
+                                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            } while (event.changes.any { it.pressed })
+                        } else {
+                            var x = target.normalizedX
+                            var y = target.normalizedY
+                            var scale = target.scale
+                            var rotation = target.rotationDegrees
+                            var changed = false
+                            var pressed: Boolean
+                            do {
+                                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                val pointers = event.changes.filter { it.pressed }
+                                pressed = pointers.isNotEmpty()
+                                if (pointers.isNotEmpty()) {
+                                    val oldCx = pointers.map { it.previousPosition.x }.average().toFloat()
+                                    val oldCy = pointers.map { it.previousPosition.y }.average().toFloat()
+                                    val cx = pointers.map { it.position.x }.average().toFloat()
+                                    val cy = pointers.map { it.position.y }.average().toFloat()
+                                    val dx = cx - oldCx
+                                    val dy = cy - oldCy
+                                    var zoomFactor = 1f
+                                    var angleDelta = 0f
+                                    if (pointers.size >= 2) {
+                                        val p0 = pointers[0]
+                                        val p1 = pointers[1]
+                                        val oldDx = p1.previousPosition.x - p0.previousPosition.x
+                                        val oldDy = p1.previousPosition.y - p0.previousPosition.y
+                                        val newDx = p1.position.x - p0.position.x
+                                        val newDy = p1.position.y - p0.position.y
+                                        val oldDistance = hypot(oldDx, oldDy)
+                                        val newDistance = hypot(newDx, newDy)
+                                        if (oldDistance > 1f && newDistance > 1f) {
+                                            zoomFactor = newDistance / oldDistance
+                                            var angle = atan2(newDy, newDx) - atan2(oldDy, oldDx)
+                                            while (angle > Math.PI.toFloat()) angle -= 2f * Math.PI.toFloat()
+                                            while (angle < -Math.PI.toFloat()) angle += 2f * Math.PI.toFloat()
+                                            angleDelta = Math.toDegrees(angle.toDouble()).toFloat()
+                                        }
+                                    }
+                                    if (dx != 0f || dy != 0f || zoomFactor != 1f || angleDelta != 0f) {
+                                        x = (x + dx / size.width).coerceIn(0f, 1f)
+                                        y = (y + dy / size.height).coerceIn(0f, 1f)
+                                        scale = (scale * zoomFactor).coerceIn(0.05f, 10f)
+                                        rotation = (rotation + angleDelta).coerceIn(-180f, 180f)
+                                        changed = true
+                                    }
+                                    pointers.forEach { it.consume() }
+                                }
+                            } while (pressed)
+                            if (changed) onTransformLayer(target, x, y, scale, rotation)
+                        }
+                    }
+                },
             contentAlignment = Alignment.Center
         ) {
             if (hasVideo) {
@@ -667,65 +726,6 @@ private fun PreviewPanel(
                             .graphicsLayer(scaleX = if (layer.type == OverlayType.TEXT) 1f else previewScale, scaleY = if (layer.type == OverlayType.TEXT) 1f else previewScale, rotationZ = previewRotation)
                             .then(if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp)) else Modifier)
                             .sizeIn(minWidth = 112.dp, minHeight = 112.dp)
-                            .pointerInput(layer.id) {
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    val current = latestLayer
-                                    if (latestSelectedLayerId != current.id) latestOnSelect(current.id)
-
-                                    var changed = false
-                                    var anyPressed: Boolean
-                                    do {
-                                        val event = awaitPointerEvent()
-                                        val pointers = event.changes.filter { it.pressed }
-                                        anyPressed = pointers.isNotEmpty()
-
-                                        if (pointers.isNotEmpty()) {
-                                            val previousCentroidX = pointers.map { it.previousPosition.x }.average().toFloat()
-                                            val previousCentroidY = pointers.map { it.previousPosition.y }.average().toFloat()
-                                            val centroidX = pointers.map { it.position.x }.average().toFloat()
-                                            val centroidY = pointers.map { it.position.y }.average().toFloat()
-                                            val panX = centroidX - previousCentroidX
-                                            val panY = centroidY - previousCentroidY
-
-                                            var zoomFactor = 1f
-                                            var rotationDelta = 0f
-                                            if (pointers.size >= 2) {
-                                                val first = pointers[0]
-                                                val second = pointers[1]
-                                                val previousDx = second.previousPosition.x - first.previousPosition.x
-                                                val previousDy = second.previousPosition.y - first.previousPosition.y
-                                                val currentDx = second.position.x - first.position.x
-                                                val currentDy = second.position.y - first.position.y
-                                                val previousDistance = hypot(previousDx, previousDy)
-                                                val currentDistance = hypot(currentDx, currentDy)
-                                                if (previousDistance > 1f && currentDistance > 1f) {
-                                                    zoomFactor = currentDistance / previousDistance
-                                                    val previousAngle = atan2(previousDy, previousDx)
-                                                    val currentAngle = atan2(currentDy, currentDx)
-                                                    var angle = currentAngle - previousAngle
-                                                    while (angle > Math.PI.toFloat()) angle -= (2f * Math.PI.toFloat())
-                                                    while (angle < -Math.PI.toFloat()) angle += (2f * Math.PI.toFloat())
-                                                    rotationDelta = Math.toDegrees(angle.toDouble()).toFloat()
-                                                }
-                                            }
-
-                                            if (panX != 0f || panY != 0f || zoomFactor != 1f || rotationDelta != 0f) {
-                                                previewX = (previewX + panX / previewWidthPx).coerceIn(0f, 1f)
-                                                previewY = (previewY + panY / previewHeightPx).coerceIn(0f, 1f)
-                                                previewScale = (previewScale * zoomFactor).coerceIn(0.05f, 10f)
-                                                previewRotation = (previewRotation + rotationDelta).coerceIn(-180f, 180f)
-                                                changed = true
-                                            }
-                                            pointers.forEach { it.consume() }
-                                        }
-                                    } while (anyPressed)
-
-                                    if (changed) {
-                                        latestOnTransform(current, previewX, previewY, previewScale, previewRotation)
-                                    }
-                                }
-                            }
                     ) {
                         if (selectedLayerId == layer.id) {
                             Box(
