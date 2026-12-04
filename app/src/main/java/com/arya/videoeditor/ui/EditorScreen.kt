@@ -366,12 +366,17 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 canSplit = canSplitActiveItem,
                 onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
                 onSplit = {
+                    // Stop the 50 ms playback/playhead update loop before changing the
+                    // timeline. Splitting does not need a player re-prepare because adjacent
+                    // pieces are kept in one playback segment.
+                    player.pause()
+                    playing = false
                     if (selectedLayer != null) {
                         viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString()))
                     } else if (activeVideoClip != null) {
-                        if (project.selectedClipId != activeVideoClip.id) {
-                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
-                        }
+                        // SplitAtPlayhead resolves the clip from the playhead itself and
+                        // selects the right-hand result, so a separate SelectClip dispatch
+                        // would only cause an unnecessary extra recomposition.
                         viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString()))
                     }
                 },
