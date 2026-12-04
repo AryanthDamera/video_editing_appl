@@ -199,32 +199,22 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = EditorBackground) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp)) {
             TopBar(project.name, saveStatus, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo, onProjects = { showProjectManager = true })
             PreviewPanel(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 player = player,
                 hasVideo = project.clips.isNotEmpty(),
                 isPlaying = playing,
                 layers = project.layers.filter { it.isVisibleAt(project.playheadMs) }.map { layer ->
                     val sourcePosition = timelineToSourceTimeMs(project.clips, project.playheadMs)
-                    val tracked = sourcePosition?.let {
-                        positionAt(layer, it.clip.id, it.sourceTimeMs)
-                    }
-                    if (tracked != null) layer.copy(
-                        normalizedX = tracked.normalizedX,
-                        normalizedY = tracked.normalizedY
-                    ) else layer
+                    val tracked = sourcePosition?.let { positionAt(layer, it.clip.id, it.sourceTimeMs) }
+                    if (tracked != null) layer.copy(normalizedX = tracked.normalizedX, normalizedY = tracked.normalizedY) else layer
                 },
                 selectedLayerId = project.selectedLayerId,
                 onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
                 onTransformLayer = { layer, x, y, scale, rotation ->
-                    viewModel.dispatch(
-                        EditorAction.UpdateLayerTransform(layer.id, x, y, scale, rotation),
-                        recordHistory = false
-                    )
+                    viewModel.dispatch(EditorAction.UpdateLayerTransform(layer.id, x, y, scale, rotation), recordHistory = false)
                 },
                 onTogglePlay = { if (player.isPlaying) player.pause() else player.play() },
                 onSeekRelative = { deltaMs ->
@@ -233,60 +223,66 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     seekPlayerToTimeline(player, project, target)
                 }
             )
-            Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(formatTime(project.playheadMs), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (exportStatus != null) Text(exportStatus!!, color = Accent, fontSize = 10.sp, maxLines = 1)
-                        if (exportError != null) Text(exportError!!, color = Color(0xFFFF8A80), fontSize = 10.sp, maxLines = 1)
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = { exportLauncher.launch("AryaEditor.mp4") },
-                            enabled = project.clips.isNotEmpty() && !exporting,
-                            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
-                        ) { Text(if (exporting) "Exporting…" else "Export") }
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(formatTime(project.playheadMs), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (exportStatus != null) Text(exportStatus!!, color = Accent, fontSize = 10.sp, maxLines = 1)
+                    if (exportError != null) Text(exportError!!, color = Color(0xFFFF8A80), fontSize = 10.sp, maxLines = 1)
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { exportLauncher.launch("AryaEditor.mp4") },
+                        enabled = project.clips.isNotEmpty() && !exporting,
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
+                    ) { Text(if (exporting) "Exporting…" else "Export") }
                 }
-                Spacer(Modifier.height(6.dp))
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    TimelineTrackLabels(
+            }
+            Row(modifier = Modifier.fillMaxWidth().padding(bottom = 3.dp), horizontalArrangement = Arrangement.End) {
+                Text(
+                    text = if (project.selectedClipId != null) "TRIM SELECTED CLIP  •  DRAG YELLOW EDGE HANDLES" else "SELECT A VIDEO CLIP TO TRIM",
+                    color = if (project.selectedClipId != null) Accent else MutedText,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.35.sp
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                TimelineTrackLabels(
+                    lanes = timelineLanes,
+                    onAddText = { textDraft = "Text"; showTextDialog = true },
+                    onAddImage = { replacingImageLayerId = null; imagePicker.launch(arrayOf("image/*")) },
+                    onAddVideo = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                    canAddOverlay = project.durationMs > 0L
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    TimelinePanel(
+                        project = project,
                         lanes = timelineLanes,
-                        onAddText = { textDraft = "Text"; showTextDialog = true },
-                        onAddImage = { replacingImageLayerId = null; imagePicker.launch(arrayOf("image/*")) },
-                        onAddVideo = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                        canAddOverlay = project.durationMs > 0L
+                        thumbnailCache = thumbnailCache,
+                        zoom = zoom,
+                        scroll = timelineScroll,
+                        selectedLayerId = project.selectedLayerId,
+                        onZoomChange = {
+                            zoom = it.coerceIn(20f, 160f)
+                            viewModel.dispatch(EditorAction.SetZoom(zoom), recordHistory = false)
+                        },
+                        onSelect = { viewModel.dispatch(EditorAction.SelectClip(it), recordHistory = false) },
+                        onMove = { from, to ->
+                            val safeTarget = to.coerceIn(0, (project.clips.size - 1).coerceAtLeast(0))
+                            viewModel.dispatch(EditorAction.MoveClip(from, safeTarget))
+                        },
+                        onTrim = { clip, start, end -> viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end)) },
+                        onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
+                        onMoveLayer = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
+                        onTrimLayer = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) },
+                        onSeek = { time ->
+                            viewModel.updatePlayheadFromPlayer(time)
+                            seekPlayerToTimeline(player, project, time)
+                        }
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        TimelinePanel(
-                            project = project,
-                            lanes = timelineLanes,
-                            thumbnailCache = thumbnailCache,
-                            zoom = zoom,
-                            scroll = timelineScroll,
-                            selectedLayerId = project.selectedLayerId,
-                            onZoomChange = {
-                                zoom = it.coerceIn(20f, 160f)
-                                viewModel.dispatch(EditorAction.SetZoom(zoom), recordHistory = false)
-                            },
-                            onSelect = { viewModel.dispatch(EditorAction.SelectClip(it), recordHistory = false) },
-                            onMove = { from, to ->
-                                val safeTarget = to.coerceIn(0, (project.clips.size - 1).coerceAtLeast(0))
-                                viewModel.dispatch(EditorAction.MoveClip(from, safeTarget))
-                            },
-                            onTrim = { clip, start, end -> viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end)) },
-                            onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
-                            onMoveLayer = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
-                            onTrimLayer = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) },
-                            onSeek = { time ->
-                                viewModel.updatePlayheadFromPlayer(time)
-                                seekPlayerToTimeline(player, project, time)
-                            }
-                        )
-                    }
                 }
             }
         }
@@ -485,9 +481,9 @@ private fun PreviewPanel(
     onTogglePlay: () -> Unit,
     onSeekRelative: (Long) -> Unit
 ) {
-    Column {
+    Column(modifier = modifier.fillMaxWidth()) {
         BoxWithConstraints(
-            modifier = modifier.fillMaxWidth().height(184.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black),
+            modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
             if (hasVideo) {
@@ -959,7 +955,7 @@ private fun TimelineClipCard(
         )
         if (selected) {
             Box(
-                modifier = Modifier.align(Alignment.CenterStart).width(48.dp).height(78.dp)
+                modifier = Modifier.align(Alignment.CenterStart).width(minOf(48.dp, width / 2f)).height(78.dp)
                     .pointerInput(clip.id, clip.trimStartMs, clip.trimEndMs, widthPx) {
                         var pendingStart = clip.trimStartMs
                         var totalDragPx = 0f
@@ -990,7 +986,7 @@ private fun TimelineClipCard(
                 )
             }
             Box(
-                modifier = Modifier.align(Alignment.CenterEnd).width(48.dp).height(78.dp)
+                modifier = Modifier.align(Alignment.CenterEnd).width(minOf(48.dp, width / 2f)).height(78.dp)
                     .pointerInput(clip.id, clip.trimStartMs, clip.trimEndMs, widthPx) {
                         var pendingEnd = clip.trimEndMs
                         var totalDragPx = 0f
@@ -1007,8 +1003,10 @@ private fun TimelineClipCard(
                                 totalDragPx += drag.x
                                 val deltaMs = (totalDragPx / widthPx * clip.durationMs).toLong()
                                 val minimumDurationMs = minOf(100L, clip.durationMs.coerceAtLeast(1L))
+                                val maximumEnd = clip.sourceDurationMs.coerceAtLeast(clip.trimStartMs)
+                                val minimumEnd = (clip.trimStartMs + minimumDurationMs).coerceAtMost(maximumEnd)
                                 pendingEnd = (clip.trimEndMs + deltaMs)
-                                    .coerceIn(clip.trimStartMs + minimumDurationMs, clip.sourceDurationMs.coerceAtLeast(clip.trimStartMs + minimumDurationMs))
+                                    .coerceIn(minimumEnd, maximumEnd)
                             }
                         )
                     },
