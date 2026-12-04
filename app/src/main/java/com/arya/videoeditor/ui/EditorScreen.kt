@@ -665,7 +665,7 @@ private fun PreviewPanel(
                                 x = ((previewX - 0.5f) * maxWidth.value).dp,
                                 y = ((previewY - 0.5f) * maxHeight.value).dp
                             )
-                            .graphicsLayer(scaleX = previewScale, scaleY = previewScale, rotationZ = previewRotation)
+                            .graphicsLayer(scaleX = if (layer.type == OverlayType.TEXT) 1f else previewScale, scaleY = if (layer.type == OverlayType.TEXT) 1f else previewScale, rotationZ = previewRotation)
                             .then(if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp)) else Modifier)
                             .pointerInput(layer.id) {
                                 awaitEachGesture {
@@ -778,7 +778,7 @@ private fun PreviewPanel(
                             Text(
                                 text = layer.text,
                                 color = Color(layer.colorArgb),
-                                fontSize = layer.fontSizeSp.sp,
+                                fontSize = (layer.fontSizeSp * previewScale).sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
                             )
