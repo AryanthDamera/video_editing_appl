@@ -20,8 +20,8 @@ class ThumbnailCache(private val context: Context) {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, Uri.parse(uriString))
-            val frame = retriever.getFrameAtTime(700_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: retriever.getFrameAtTime(0L)
+            val frame = retriever.getScaledFrameAtTime(700_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
+                ?: retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 180)
                 ?: return@withContext null
             file.outputStream().use { output -> frame.compress(Bitmap.CompressFormat.JPEG, 78, output) }
             frame
