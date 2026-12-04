@@ -226,7 +226,12 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                         recordHistory = false
                     )
                 },
-                onTogglePlay = { if (player.isPlaying) player.pause() else player.play() }
+                onTogglePlay = { if (player.isPlaying) player.pause() else player.play() },
+                onSeekRelative = { deltaMs ->
+                    val target = (project.playheadMs + deltaMs).coerceIn(0L, project.durationMs)
+                    viewModel.updatePlayheadFromPlayer(target)
+                    seekPlayerToTimeline(player, project, target)
+                }
             )
             Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Row(
@@ -252,7 +257,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                         lanes = timelineLanes,
                         onAddText = { textDraft = "Text"; showTextDialog = true },
                         onAddImage = { replacingImageLayerId = null; imagePicker.launch(arrayOf("image/*")) },
-                        onAddVideo = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+                        onAddVideo = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                        canAddOverlay = project.durationMs > 0L
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         TimelinePanel(
@@ -476,7 +482,8 @@ private fun PreviewPanel(
     selectedLayerId: String?,
     onSelectLayer: (String) -> Unit,
     onTransformLayer: (OverlayLayer, Float, Float, Float, Float) -> Unit,
-    onTogglePlay: () -> Unit
+    onTogglePlay: () -> Unit,
+    onSeekRelative: (Long) -> Unit
 ) {
     Column {
         BoxWithConstraints(
@@ -552,13 +559,13 @@ private fun PreviewPanel(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            androidx.compose.material3.TextButton(onClick = { player.seekTo((player.currentPosition - 5_000L).coerceAtLeast(0L)) }) {
+            androidx.compose.material3.TextButton(onClick = { onSeekRelative(-5_000L) }) {
                 Text("− 5s", color = MutedText, fontSize = 12.sp)
             }
             IconButton(onClick = onTogglePlay, modifier = Modifier.size(48.dp)) {
                 Text(if (isPlaying) "Ⅱ" else "▶", color = Accent, fontSize = 23.sp)
             }
-            androidx.compose.material3.TextButton(onClick = { player.seekTo(player.currentPosition + 5_000L) }) {
+            androidx.compose.material3.TextButton(onClick = { onSeekRelative(5_000L) }) {
                 Text("+ 5s", color = MutedText, fontSize = 12.sp)
             }
         }
@@ -609,7 +616,7 @@ private fun buildOverlayLanes(layers: List<OverlayLayer>): List<OverlayTimelineL
                 rowEndTimes[rowIndex] = layer.endTimelineMs
             }
         }
-        if (rows.isEmpty()) rows += mutableListOf()
+        if (rows.isEmpty()) rows += mutableListOf<OverlayLayer>()
         rows.forEach { result += OverlayTimelineLane(type, it.toList()) }
     }
     return result
@@ -620,7 +627,8 @@ private fun TimelineTrackLabels(
     lanes: List<OverlayTimelineLane>,
     onAddText: () -> Unit,
     onAddImage: () -> Unit,
-    onAddVideo: () -> Unit
+    onAddVideo: () -> Unit,
+    canAddOverlay: Boolean
 ) {
     Column(
         modifier = Modifier.width(62.dp)
@@ -639,7 +647,7 @@ private fun TimelineTrackLabels(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(if (isText) "TEXT" else "IMAGE", color = MutedText, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                IconButton(onClick = if (isText) onAddText else onAddImage, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = if (isText) onAddText else onAddImage, enabled = canAddOverlay, modifier = Modifier.size(28.dp)) {
                     Text("+", color = Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
             }
