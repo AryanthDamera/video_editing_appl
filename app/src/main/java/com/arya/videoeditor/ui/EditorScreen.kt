@@ -66,6 +66,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.awaitEachGesture
+import androidx.compose.ui.input.pointer.awaitFirstDown
+import androidx.compose.ui.input.pointer.calculatePan
+import androidx.compose.ui.input.pointer.calculateZoom
+import androidx.compose.ui.input.pointer.calculateRotation
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -662,24 +667,110 @@ private fun PreviewPanel(
                             .graphicsLayer(scaleX = previewScale, scaleY = previewScale, rotationZ = previewRotation)
                             .then(if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp)) else Modifier)
                             .pointerInput(layer.id) {
-                                detectTransformGestures { _, pan, zoomChange, rotationChange ->
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
                                     val current = latestLayer
                                     if (latestSelectedLayerId != current.id) latestOnSelect(current.id)
-                                    val nextX = (previewX + pan.x / previewWidthPx).coerceIn(0f, 1f)
-                                    val nextY = (previewY + pan.y / previewHeightPx).coerceIn(0f, 1f)
-                                    val nextScale = (previewScale * zoomChange).coerceIn(0.25f, 4f)
-                                    val nextRotation = (previewRotation + rotationChange).coerceIn(-180f, 180f)
-                                    previewX = nextX
-                                    previewY = nextY
-                                    previewScale = nextScale
-                                    previewRotation = nextRotation
-                                    latestOnTransform(current, nextX, nextY, nextScale, nextRotation)
+                                    var changed = false
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        if (event.changes.any { it.pressed }) {
+                                            val pan = event.calculatePan()
+                                            val zoom = event.calculateZoom()
+                                            val rotation = event.calculateRotation()
+                                            if (pan != androidx.compose.ui.geometry.Offset.Zero ||
+                                                zoom != 1f || rotation != 0f
+                                            ) {
+                                                previewX = (previewX + pan.x / previewWidthPx).coerceIn(0f, 1f)
+                                                previewY = (previewY + pan.y / previewHeightPx).coerceIn(0f, 1f)
+                                                previewScale = (previewScale * zoom).coerceIn(0.05f, 10f)
+                                                previewRotation = (previewRotation + rotation).coerceIn(-180f, 180f)
+                                                changed = true
+                                            }
+                                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                    if (changed) {
+                                        latestOnTransform(current, previewX, previewY, previewScale, previewRotation)
+                                    }
                                 }
                             }
                             .pointerInput(layer.id) {
                                 detectTapGestures(onTap = { latestOnSelect(layer.id) })
                             }
                     ) {
+                        if (selectedLayerId == layer.id) {
+                            Box(
+                                Modifier.align(Alignment.TopStart)
+                                    .offset(x = (-7).dp, y = (-7).dp)
+                                    .size(14.dp)
+                                    .background(Accent, androidx.compose.foundation.shape.CircleShape)
+                                    .pointerInput(layer.id) {
+                                        detectDragGestures(
+                                            onDragEnd = { latestOnTransform(layer, previewX, previewY, previewScale, previewRotation) }
+                                        ) { change, drag ->
+                                            change.consume()
+                                            previewScale = (previewScale * (1f + drag.x / 120f)).coerceIn(0.05f, 10f)
+                                        }
+                                    }
+                            )
+                            Box(
+                                Modifier.align(Alignment.TopEnd)
+                                    .offset(x = 7.dp, y = (-7).dp)
+                                    .size(14.dp)
+                                    .background(Accent, androidx.compose.foundation.shape.CircleShape)
+                                    .pointerInput(layer.id) {
+                                        detectDragGestures(
+                                            onDragEnd = { latestOnTransform(layer, previewX, previewY, previewScale, previewRotation) }
+                                        ) { change, drag ->
+                                            change.consume()
+                                            previewScale = (previewScale * (1f + drag.x / 120f)).coerceIn(0.05f, 10f)
+                                        }
+                                    }
+                            )
+                            Box(
+                                Modifier.align(Alignment.TopCenter)
+                                    .offset(y = (-25).dp)
+                                    .size(14.dp)
+                                    .background(Color.White, androidx.compose.foundation.shape.CircleShape)
+                                    .pointerInput(layer.id) {
+                                        detectDragGestures(
+                                            onDragEnd = { latestOnTransform(layer, previewX, previewY, previewScale, previewRotation) }
+                                        ) { change, drag ->
+                                            change.consume()
+                                            previewRotation = (previewRotation + drag.x * 0.8f).coerceIn(-180f, 180f)
+                                        }
+                                    }
+                            )
+                            Box(
+                                Modifier.align(Alignment.BottomStart)
+                                    .offset(x = (-7).dp, y = 7.dp)
+                                    .size(14.dp)
+                                    .background(Accent, androidx.compose.foundation.shape.CircleShape)
+                                    .pointerInput(layer.id) {
+                                        detectDragGestures(
+                                            onDragEnd = { latestOnTransform(layer, previewX, previewY, previewScale, previewRotation) }
+                                        ) { change, drag ->
+                                            change.consume()
+                                            previewScale = (previewScale * (1f - drag.x / 120f)).coerceIn(0.05f, 10f)
+                                        }
+                                    }
+                            )
+                            Box(
+                                Modifier.align(Alignment.BottomEnd)
+                                    .offset(x = 7.dp, y = 7.dp)
+                                    .size(14.dp)
+                                    .background(Accent, androidx.compose.foundation.shape.CircleShape)
+                                    .pointerInput(layer.id) {
+                                        detectDragGestures(
+                                            onDragEnd = { latestOnTransform(layer, previewX, previewY, previewScale, previewRotation) }
+                                        ) { change, drag ->
+                                            change.consume()
+                                            previewScale = (previewScale * (1f - drag.x / 120f)).coerceIn(0.05f, 10f)
+                                        }
+                                    }
+                            )
+                        }
                         if (layer.type == OverlayType.TEXT) {
                             Text(
                                 text = layer.text,
