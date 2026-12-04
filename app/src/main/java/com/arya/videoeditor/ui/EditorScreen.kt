@@ -100,6 +100,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val project by viewModel.project.collectAsState()
     val currentProject by rememberUpdatedState(project)
     val trackingInProgress by viewModel.isTracking.collectAsState()
+    val trackingError by viewModel.trackingError.collectAsState()
     val context = LocalContext.current
     val player = remember(context) { ExoPlayer.Builder(context).build() }
     var playing by remember { mutableStateOf(false) }
@@ -284,6 +285,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedLayer) },
                 onTrack = viewModel::trackSelectedLayer,
                 isTracking = trackingInProgress,
+                trackingError = trackingError,
                 canSplit = project.layers.firstOrNull { it.id == project.selectedLayerId }?.let {
                     project.playheadMs > it.startTimelineMs && project.playheadMs < it.endTimelineMs
                 } == true
@@ -788,6 +790,7 @@ private fun SelectedOverlayControls(
     onDelete: () -> Unit,
     onTrack: () -> Unit,
     isTracking: Boolean,
+    trackingError: String?,
     canSplit: Boolean
 ) {
     if (layer == null) return
@@ -816,6 +819,14 @@ private fun SelectedOverlayControls(
             fontSize = 10.sp,
             modifier = Modifier.padding(top = 5.dp)
         )
+        if (trackingError != null) {
+            Text(
+                text = "Tracking failed: $trackingError",
+                color = Color(0xFFFF8A80),
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 5.dp)
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween
