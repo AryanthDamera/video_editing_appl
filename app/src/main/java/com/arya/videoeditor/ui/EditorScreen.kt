@@ -258,7 +258,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 selectedLayerId = project.selectedLayerId,
                 onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
                 onTransformLayer = { layer, x, y, scale, rotation ->
-                    viewModel.dispatch(EditorAction.UpdateLayerTransform(layer.id, x, y, scale, rotation), recordHistory = false)
+                    viewModel.dispatch(EditorAction.UpdateLayerTransform(layer.id, x, y, scale, rotation), recordHistory = true)
                 },
                 onTogglePlay = { if (player.isPlaying) player.pause() else player.play() },
                 onSeekRelative = { deltaMs ->
