@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.arya.videoeditor"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.arya.videoeditor"
