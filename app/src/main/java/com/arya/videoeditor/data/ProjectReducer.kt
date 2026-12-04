@@ -228,6 +228,29 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
         }
     }
 
+    // Keep overlay timing valid when the main video sequence is shortened or deleted.
+    val projectDuration = next.durationMs
+    val currentOverlayTrack = next.overlayTrack
+    val boundedLayers = if (projectDuration <= 0L) {
+        emptyList()
+    } else {
+        currentOverlayTrack.layers.mapNotNull { layer ->
+            if (layer.startTimelineMs >= projectDuration) {
+                null
+            } else {
+                val boundedEnd = layer.endTimelineMs.coerceAtMost(projectDuration)
+                if (boundedEnd <= layer.startTimelineMs) null
+                else layer.copy(endTimelineMs = boundedEnd)
+            }
+        }
+    }
+    if (boundedLayers != currentOverlayTrack.layers) {
+        next = next.withOverlayTrack(currentOverlayTrack.copy(layers = boundedLayers))
+    }
+    if (next.selectedLayerId != null && next.layers.none { it.id == next.selectedLayerId }) {
+        next = next.copy(selectedLayerId = null)
+    }
+
     return if (next == project) project else next.copy(
         playheadMs = next.playheadMs.coerceIn(0L, next.durationMs),
         revision = project.revision + 1L
