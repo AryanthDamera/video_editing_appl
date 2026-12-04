@@ -11,12 +11,14 @@ class EditorProjectStorage(filesDir: File) {
     private val atomicFile = AtomicFile(File(filesDir, "arya_editor_autosave.json"))
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    fun load(): EditorProject? = runCatching {
+    fun load(): EditorProject? {
         if (!atomicFile.baseFile.exists()) return null
-        atomicFile.openRead().bufferedReader(Charsets.UTF_8).use { reader ->
-            json.decodeFromString<EditorProject>(reader.readText())
-        }
-    }.getOrNull()
+        return runCatching {
+            atomicFile.openRead().bufferedReader(Charsets.UTF_8).use { reader ->
+                json.decodeFromString<EditorProject>(reader.readText())
+            }
+        }.getOrNull()
+    }
 
     fun save(project: EditorProject): String? {
         var output: java.io.FileOutputStream? = null
