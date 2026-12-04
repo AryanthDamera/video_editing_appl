@@ -7,12 +7,16 @@ import java.util.UUID
 enum class TrackKind { VIDEO, OVERLAY }
 
 @Serializable
+enum class OverlayType { TEXT, IMAGE }
+
+@Serializable
 data class EditorProject(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "Untitled project",
     val tracks: List<EditorTrack> = listOf(EditorTrack(id = "main-video", name = "Video", kind = TrackKind.VIDEO)),
     val playheadMs: Long = 0L,
     val selectedClipId: String? = null,
+    val selectedLayerId: String? = null,
     val zoom: Float = 48f,
     val revision: Long = 0L
 ) {
@@ -20,8 +24,15 @@ data class EditorProject(
         get() = tracks.firstOrNull { it.kind == TrackKind.VIDEO }
             ?: EditorTrack(id = "main-video", name = "Video", kind = TrackKind.VIDEO)
 
+    val overlayTrack: EditorTrack
+        get() = tracks.firstOrNull { it.kind == TrackKind.OVERLAY }
+            ?: EditorTrack(id = "overlay-main", name = "Overlays", kind = TrackKind.OVERLAY)
+
     val clips: List<VideoClip>
         get() = mainVideoTrack.clips
+
+    val layers: List<OverlayLayer>
+        get() = overlayTrack.layers
 
     val durationMs: Long
         get() = clips.sumOf { it.durationMs }
@@ -61,9 +72,24 @@ data class OverlayLayer(
     val name: String,
     val startTimelineMs: Long,
     val endTimelineMs: Long,
+    val type: OverlayType = OverlayType.TEXT,
+    val text: String = "Text",
+    val imageUri: String? = null,
+    val fontSizeSp: Float = 32f,
+    val colorArgb: Long = 0xFFFFFFFF,
+    val normalizedX: Float = 0.5f,
+    val normalizedY: Float = 0.5f,
+    val scale: Float = 1f,
+    val rotationDegrees: Float = 0f,
     val keyframes: List<LayerKeyframe> = emptyList(),
     val trackingSamples: List<TrackingSample> = emptyList()
-)
+) {
+    val durationMs: Long
+        get() = (endTimelineMs - startTimelineMs).coerceAtLeast(0L)
+
+    fun isVisibleAt(timelineMs: Long): Boolean =
+        timelineMs in startTimelineMs until endTimelineMs
+}
 
 @Serializable
 data class LayerKeyframe(
