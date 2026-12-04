@@ -68,9 +68,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.input.pointer.calculatePan
-import androidx.compose.ui.input.pointer.calculateZoom
-import androidx.compose.ui.input.pointer.calculateRotation
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -97,6 +94,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
 import java.util.UUID
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -677,9 +676,32 @@ private fun PreviewPanel(
                                         val event = awaitPointerEvent()
                                         anyPressed = event.changes.any { it.pressed }
                                         if (anyPressed) {
-                                            val pan = event.calculatePan()
-                                            val zoom = event.calculateZoom()
-                                            val rotation = event.calculateRotation()
+                                            val pressedChanges = event.changes.filter { it.pressed }
+                                            val pan = if (pressedChanges.isNotEmpty()) {
+                                                androidx.compose.ui.geometry.Offset(
+                                                    pressedChanges.sumOf { (it.position.x - it.previousPosition.x).toDouble() }.toFloat() / pressedChanges.size,
+                                                    pressedChanges.sumOf { (it.position.y - it.previousPosition.y).toDouble() }.toFloat() / pressedChanges.size
+                                                )
+                                            } else androidx.compose.ui.geometry.Offset.Zero
+
+                                            var zoom = 1f
+                                            var rotation = 0f
+                                            if (pressedChanges.size >= 2) {
+                                                val first = pressedChanges[0]
+                                                val second = pressedChanges[1]
+                                                val previousDx = second.previousPosition.x - first.previousPosition.x
+                                                val previousDy = second.previousPosition.y - first.previousPosition.y
+                                                val currentDx = second.position.x - first.position.x
+                                                val currentDy = second.position.y - first.position.y
+                                                val previousDistance = hypot(previousDx, previousDy)
+                                                val currentDistance = hypot(currentDx, currentDy)
+                                                if (previousDistance > 0.5f) {
+                                                    zoom = currentDistance / previousDistance
+                                                    val previousAngle = atan2(previousDy, previousDx)
+                                                    val currentAngle = atan2(currentDy, currentDx)
+                                                    rotation = Math.toDegrees((currentAngle - previousAngle).toDouble()).toFloat()
+                                                }
+                                            }
                                             if (pan != androidx.compose.ui.geometry.Offset.Zero ||
                                                 zoom != 1f || rotation != 0f
                                             ) {
