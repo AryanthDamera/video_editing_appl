@@ -975,8 +975,9 @@ private fun TimelineClipCard(
                                 change.consume()
                                 totalDragPx += drag.x
                                 val deltaMs = (totalDragPx / widthPx * clip.durationMs).toLong()
+                                val minimumDurationMs = minOf(100L, clip.durationMs.coerceAtLeast(1L))
                                 pendingStart = (clip.trimStartMs + deltaMs)
-                                    .coerceIn(clip.trimStartMs - clip.trimStartMs, clip.trimEndMs - 100L)
+                                    .coerceIn(0L, (clip.trimEndMs - minimumDurationMs).coerceAtLeast(0L))
                             }
                         )
                     },
@@ -1005,8 +1006,9 @@ private fun TimelineClipCard(
                                 change.consume()
                                 totalDragPx += drag.x
                                 val deltaMs = (totalDragPx / widthPx * clip.durationMs).toLong()
+                                val minimumDurationMs = minOf(100L, clip.durationMs.coerceAtLeast(1L))
                                 pendingEnd = (clip.trimEndMs + deltaMs)
-                                    .coerceIn(clip.trimStartMs + 100L, clip.sourceDurationMs)
+                                    .coerceIn(clip.trimStartMs + minimumDurationMs, clip.sourceDurationMs.coerceAtLeast(clip.trimStartMs + minimumDurationMs))
                             }
                         )
                     },
