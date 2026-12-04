@@ -37,9 +37,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
@@ -201,57 +198,93 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
 
     Surface(modifier = Modifier.fillMaxSize(), color = EditorBackground) {
         Column(
-            modifier = Modifier.fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)
         ) {
-            TopBar(
-                project.name, viewModel.canUndo(), viewModel.canRedo(),
-                viewModel::undo, viewModel::redo,
-                onProjects = { showProjectManager = true },
-                onExport = { exportLauncher.launch("AryaEditor.mp4") },
-                exportEnabled = project.clips.isNotEmpty() && !exporting
+            TopBar(project.name, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo, onProjects = { showProjectManager = true })
+            Text(
+                text = saveStatus,
+                color = MutedText,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
             )
             PreviewPanel(
-                modifier = Modifier.weight(0.43f).fillMaxWidth(),
                 player = player,
                 hasVideo = project.clips.isNotEmpty(),
                 isPlaying = playing,
                 layers = project.layers.filter { it.isVisibleAt(project.playheadMs) }.map { layer ->
                     val sourcePosition = timelineToSourceTimeMs(project.clips, project.playheadMs)
-                    val tracked = sourcePosition?.let { positionAt(layer, it.clip.id, it.sourceTimeMs) }
-                    if (tracked != null) layer.copy(normalizedX = tracked.normalizedX, normalizedY = tracked.normalizedY) else layer
+                    val tracked = sourcePosition?.let {
+                        positionAt(layer, it.clip.id, it.sourceTimeMs)
+                    }
+                    if (tracked != null) layer.copy(
+                        normalizedX = tracked.normalizedX,
+                        normalizedY = tracked.normalizedY
+                    ) else layer
                 },
                 selectedLayerId = project.selectedLayerId,
                 onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
                 onTransformLayer = { layer, x, y, scale, rotation ->
-                    viewModel.dispatch(EditorAction.UpdateLayerTransform(layer.id, x, y, scale, rotation), recordHistory = false)
+                    viewModel.dispatch(
+                        EditorAction.UpdateLayerTransform(layer.id, x, y, scale, rotation),
+                        recordHistory = false
+                    )
                 },
                 onTogglePlay = { if (player.isPlaying) player.pause() else player.play() }
             )
+            Spacer(Modifier.height(14.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().height(34.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(formatTime(project.playheadMs) + " / " + formatTime(project.durationMs), color = MutedText, fontSize = 11.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { player.seekTo((player.currentPosition - 5_000L).coerceAtLeast(0L)) }) {
-                        Text("−5s", color = MutedText, fontSize = 11.sp)
-                    }
-                    IconButton(onClick = { if (player.isPlaying) player.pause() else player.play() }, modifier = Modifier.size(36.dp)) {
-                        Text(if (playing) "Ⅱ" else "▶", color = Accent, fontSize = 19.sp)
-                    }
-                    TextButton(onClick = { player.seekTo(player.currentPosition + 5_000L) }) {
-                        Text("+5s", color = MutedText, fontSize = 11.sp)
-                    }
-                }
-                if (exportStatus != null) Text(exportStatus!!, color = Accent, fontSize = 9.sp, maxLines = 1)
-                if (exportError != null) Text("Export error", color = Color(0xFFFF8A80), fontSize = 9.sp)
+                Text("TIMELINE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                Text(formatTime(project.playheadMs) + " / " + formatTime(project.durationMs), color = MutedText, fontSize = 12.sp)
             }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Button(
+                    onClick = { exportLauncher.launch("AryaEditor.mp4") },
+                    enabled = project.clips.isNotEmpty() && !exporting,
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
+                ) { Text(if (exporting) "Exporting…" else "Export MP4") }
+            }
+            if (exportStatus != null) {
+                Text(exportStatus!!, color = Accent, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
+            }
+            if (exportError != null) {
+                Text(exportError!!, color = Color(0xFFFF8A80), fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(16.dp))
+            Text("OVERLAY TRACKS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { textDraft = "Text"; showTextDialog = true },
+                    enabled = project.durationMs > 0L,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
+                ) { Text("＋ Text") }
+                Button(
+                    onClick = { replacingImageLayerId = null; imagePicker.launch(arrayOf("image/*")) },
+                    enabled = project.durationMs > 0L,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = Color.White)
+                ) { Text("＋ Image") }
+            }
+            OverlayTimelinePanel(
+                lanes = project.overlayLanes,
+                durationMs = project.durationMs,
+                zoom = zoom,
+                scroll = timelineScroll,
+                selectedLayerId = project.selectedLayerId,
+                onSelect = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
+                onMove = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
+                onTrim = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) }
+            )
             TimelinePanel(
-                modifier = Modifier.weight(0.57f).fillMaxWidth(),
                 project = project,
                 thumbnailCache = thumbnailCache,
                 zoom = zoom,
@@ -271,12 +304,11 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     seekPlayerToTimeline(player, project, time)
                 }
             )
+            Spacer(Modifier.height(12.dp))
             val selectedOverlay = project.layers.firstOrNull { it.id == project.selectedLayerId }
             val selectedVideo = project.clips.firstOrNull { it.id == project.selectedClipId }
-            CompactContextToolbar(
-                modifier = Modifier.fillMaxWidth().height(58.dp),
-                overlaySelected = selectedOverlay != null,
-                videoSelected = selectedVideo != null,
+            ClipActions(
+                hasSelection = if (selectedOverlay != null) true else selectedVideo != null,
                 canSplit = if (selectedOverlay != null) {
                     project.playheadMs > selectedOverlay.startTimelineMs && project.playheadMs < selectedOverlay.endTimelineMs
                 } else {
@@ -284,29 +316,58 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                         it.localTimeMs in 1 until it.clip.durationMs && it.clip.id == project.selectedClipId
                     } == true
                 },
-                onAddVideo = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                onAddText = { textDraft = "Text"; editingLayerId = null; showTextDialog = true },
-                onAddImage = { replacingImageLayerId = null; imagePicker.launch(arrayOf("image/*")) },
+                onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
                 onSplit = {
                     if (selectedOverlay != null) viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString()))
                     else viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString()))
                 },
-                onReplace = {
-                    when (selectedOverlay?.type) {
-                        OverlayType.IMAGE -> { replacingImageLayerId = selectedOverlay.id; imagePicker.launch(arrayOf("image/*")) }
-                        OverlayType.TEXT -> { editingLayerId = selectedOverlay.id; textDraft = selectedOverlay.text; showTextDialog = true }
-                        else -> replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                    }
+                onDelete = {
+                    if (selectedOverlay != null) viewModel.dispatch(EditorAction.DeleteSelectedLayer)
+                    else viewModel.dispatch(EditorAction.DeleteSelectedClip)
                 },
                 onDuplicate = {
                     if (selectedOverlay != null) viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString()))
                     else viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString()))
                 },
-                onDelete = {
-                    if (selectedOverlay != null) viewModel.dispatch(EditorAction.DeleteSelectedLayer)
-                    else viewModel.dispatch(EditorAction.DeleteSelectedClip)
+                replaceLabel = when (selectedOverlay?.type) {
+                    OverlayType.TEXT -> "Edit text"
+                    OverlayType.IMAGE -> "Replace img"
+                    else -> "Replace video"
+                },
+                onReplace = {
+                    when (selectedOverlay?.type) {
+                        OverlayType.IMAGE -> { replacingImageLayerId = selectedOverlay.id; imagePicker.launch(arrayOf("image/*")) }
+                        OverlayType.TEXT -> {
+                            editingLayerId = selectedOverlay.id
+                            textDraft = selectedOverlay.text
+                            showTextDialog = true
+                        }
+                        else -> replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    }
                 }
             )
+            SelectedClipAudio(
+                clip = project.clips.firstOrNull { it.id == project.selectedClipId },
+                onChange = { clip, muted, volume ->
+                    viewModel.dispatch(EditorAction.SetClipAudio(clip.id, muted, volume))
+                }
+            )
+            SelectedOverlayControls(
+                layer = project.layers.firstOrNull { it.id == project.selectedLayerId },
+                onTextChange = { layer, text ->
+                    viewModel.dispatch(EditorAction.UpdateLayerText(layer.id, text))
+                },
+                onSplit = { viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString())) },
+                onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString())) },
+                onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedLayer) },
+                onTrack = viewModel::trackSelectedLayer,
+                isTracking = trackingInProgress,
+                trackingError = trackingError,
+                canSplit = project.layers.firstOrNull { it.id == project.selectedLayerId }?.let {
+                    project.playheadMs > it.startTimelineMs && project.playheadMs < it.endTimelineMs
+                } == true
+            )
+            Spacer(Modifier.height(28.dp))
         }
     }
     if (showProjectManager) {
@@ -468,31 +529,28 @@ private fun TopBar(
     canRedo: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onProjects: () -> Unit,
-    onExport: () -> Unit,
-    exportEnabled: Boolean
+    onProjects: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(42.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(projectName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text("ARYA", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+            Text(projectName, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
-        TextButton(onClick = onProjects) { Text("Projects", color = Accent, fontSize = 10.sp) }
-        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(34.dp)) {
+        TextButton(onClick = onProjects) { Text("Projects", color = Accent, fontSize = 12.sp) }
+        IconButton(onClick = onUndo, enabled = canUndo) {
             Text("↶", color = if (canUndo) Color.White else MutedText, fontSize = 25.sp)
         }
-        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(34.dp)) {
-            Text("↷", color = if (canRedo) Color.White else MutedText, fontSize = 21.sp)
+        IconButton(onClick = onRedo, enabled = canRedo) {
+            Text("↷", color = if (canRedo) Color.White else MutedText, fontSize = 25.sp)
         }
-        TextButton(onClick = onExport, enabled = exportEnabled) { Text("Export", color = Accent, fontSize = 11.sp) }
     }
 }
 
 @Composable
 private fun PreviewPanel(
-    modifier: Modifier = Modifier,
     player: ExoPlayer,
     hasVideo: Boolean,
     isPlaying: Boolean,
@@ -502,9 +560,9 @@ private fun PreviewPanel(
     onTransformLayer: (OverlayLayer, Float, Float, Float, Float) -> Unit,
     onTogglePlay: () -> Unit
 ) {
-    Column(modifier = modifier) {
+    Column {
         BoxWithConstraints(
-            modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black),
+            modifier = Modifier.fillMaxWidth().height(218.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
             if (hasVideo) {
@@ -571,6 +629,21 @@ private fun PreviewPanel(
                 }
             }
         }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.TextButton(onClick = { player.seekTo((player.currentPosition - 5_000L).coerceAtLeast(0L)) }) {
+                Text("− 5s", color = MutedText, fontSize = 12.sp)
+            }
+            IconButton(onClick = onTogglePlay, modifier = Modifier.size(48.dp)) {
+                Text(if (isPlaying) "Ⅱ" else "▶", color = Accent, fontSize = 23.sp)
+            }
+            androidx.compose.material3.TextButton(onClick = { player.seekTo(player.currentPosition + 5_000L) }) {
+                Text("+ 5s", color = MutedText, fontSize = 12.sp)
+            }
+        }
     }
 }
 
@@ -602,7 +675,6 @@ private fun OverlayImage(layer: OverlayLayer) {
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun TimelinePanel(
-    modifier: Modifier = Modifier,
     project: EditorProject,
     thumbnailCache: ThumbnailCache,
     zoom: Float,
@@ -623,7 +695,7 @@ private fun TimelinePanel(
     val timelineWidth = (contentSeconds * zoom).coerceAtLeast(320f).dp
 
     BoxWithConstraints(
-        modifier = modifier.clip(RoundedCornerShape(14.dp)).background(Panel)
+        modifier = Modifier.fillMaxWidth().height(144.dp).clip(RoundedCornerShape(14.dp)).background(Panel)
             .transformable(state = transformState, canPan = { false })
     ) {
         val viewportWidthPx = with(density) { maxWidth.toPx() }
@@ -1005,44 +1077,6 @@ private fun ActionButton(symbol: String, label: String, enabled: Boolean, onClic
             Text(symbol, color = if (enabled) Accent else MutedText.copy(alpha = 0.35f), fontSize = 21.sp)
         }
         Text(label, color = if (enabled) Color.White else MutedText.copy(alpha = 0.4f), fontSize = 10.sp)
-    }
-}
-
-@Composable
-private fun CompactContextToolbar(
-    modifier: Modifier = Modifier,
-    overlaySelected: Boolean,
-    videoSelected: Boolean,
-    canSplit: Boolean,
-    onAddVideo: () -> Unit,
-    onAddText: () -> Unit,
-    onAddImage: () -> Unit,
-    onSplit: () -> Unit,
-    onReplace: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Row(
-        modifier = modifier.clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal = 4.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (!overlaySelected && !videoSelected) {
-            ActionButton("＋", "Clip", true, onAddVideo)
-            ActionButton("T", "Text", true, onAddText)
-            ActionButton("▧", "Image", true, onAddImage)
-        } else {
-            if (overlaySelected) {
-                ActionButton("T", "Edit", true, onReplace)
-            } else {
-                ActionButton("⇄", "Replace", true, onReplace)
-            }
-            ActionButton("✂", "Split", canSplit, onSplit)
-            ActionButton("▣", "Copy", true, onDuplicate)
-            ActionButton("⌫", "Delete", true, onDelete)
-            ActionButton("＋", "Text", true, onAddText)
-            ActionButton("▧", "Image", true, onAddImage)
-        }
     }
 }
 
