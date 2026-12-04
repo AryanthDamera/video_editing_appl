@@ -179,63 +179,109 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = EditorBackground) {
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp)) {
             TopBar(project.name, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo)
-            Text(
-                text = saveStatus,
-                color = MutedText,
-                fontSize = 10.sp,
-                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-            )
-            PreviewPanel(
-                player = player,
-                hasVideo = project.clips.isNotEmpty(),
-                isPlaying = playing,
-                layers = project.layers.filter { it.isVisibleAt(project.playheadMs) }.map { layer ->
-                    val sourcePosition = timelineToSourceTimeMs(project.clips, project.playheadMs)
-                    val tracked = sourcePosition?.let {
-                        positionAt(layer, it.clip.id, it.sourceTimeMs)
+            Row(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                PreviewPanel(
+                    player = player,
+                    hasVideo = project.clips.isNotEmpty(),
+                    isPlaying = playing,
+                    layers = project.layers.filter { it.isVisibleAt(project.playheadMs) }.map { layer ->
+                        val sourcePosition = timelineToSourceTimeMs(project.clips, project.playheadMs)
+                        val tracked = sourcePosition?.let { positionAt(layer, it.clip.id, it.sourceTimeMs) }
+                        if (tracked != null) layer.copy(
+                            normalizedX = tracked.normalizedX,
+                            normalizedY = tracked.normalizedY
+                        ) else layer
+                    },
+                    selectedLayerId = project.selectedLayerId,
+                    onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
+                    onTransformLayer = { layer, x, y ->
+                        viewModel.dispatch(
+                            EditorAction.UpdateLayerTransform(layer.id, x, y, layer.scale, layer.rotationDegrees),
+                            recordHistory = false
+                        )
+                    },
+                    onTogglePlay = { if (player.isPlaying) player.pause() else player.play() },
+                    modifier = Modifier.weight(1.65f).fillMaxSize()
+                )
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxSize()
+                        .clip(RoundedCornerShape(14.dp)).background(Panel)
+                        .verticalScroll(rememberScrollState()).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("TOOLS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(saveStatus, color = MutedText, fontSize = 9.sp)
+                        }
+                        Button(
+                            onClick = { exportLauncher.launch("AryaEditor.mp4") },
+                            enabled = project.clips.isNotEmpty() && !exporting,
+                            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
+                        ) { Text(if (exporting) "Exporting…" else "Export", fontSize = 11.sp) }
                     }
-                    if (tracked != null) layer.copy(
-                        normalizedX = tracked.normalizedX,
-                        normalizedY = tracked.normalizedY
-                    ) else layer
-                },
-                selectedLayerId = project.selectedLayerId,
-                onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
-                onTransformLayer = { layer, x, y ->
-                    viewModel.dispatch(
-                        EditorAction.UpdateLayerTransform(layer.id, x, y, layer.scale, layer.rotationDegrees),
-                        recordHistory = false
+                    if (exportStatus != null) Text(exportStatus!!, color = Accent, fontSize = 10.sp)
+                    if (exportError != null) Text(exportError!!, color = Color(0xFFFF8A80), fontSize = 10.sp)
+                    ClipActions(
+                        hasSelection = project.clips.any { it.id == project.selectedClipId },
+                        canSplit = timelineToSourceTimeMs(project.clips, project.playheadMs)?.let {
+                            it.localTimeMs in 1 until it.clip.durationMs && it.clip.id == project.selectedClipId
+                        } == true,
+                        onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                        onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString())) },
+                        onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedClip) },
+                        onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString())) }
                     )
-                },
-                onTogglePlay = { if (player.isPlaying) player.pause() else player.play() }
-            )
-            Spacer(Modifier.height(14.dp))
+                    SelectedClipAudio(
+                        clip = project.clips.firstOrNull { it.id == project.selectedClipId },
+                        onChange = { clip, muted, volume ->
+                            viewModel.dispatch(EditorAction.SetClipAudio(clip.id, muted, volume))
+                        }
+                    )
+                    Text("OVERLAYS", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { textDraft = "Text"; showTextDialog = true },
+                            enabled = project.durationMs > 0L,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
+                        ) { Text("+ Text", fontSize = 11.sp) }
+                        Button(
+                            onClick = { imagePicker.launch(arrayOf("image/*")) },
+                            enabled = project.durationMs > 0L,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = Color.White)
+                        ) { Text("+ Image", fontSize = 11.sp) }
+                    }
+                    SelectedOverlayControls(
+                        layer = project.layers.firstOrNull { it.id == project.selectedLayerId },
+                        onTextChange = { layer, text -> viewModel.dispatch(EditorAction.UpdateLayerText(layer.id, text)) },
+                        onSplit = { viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString())) },
+                        onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString())) },
+                        onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedLayer) },
+                        onTrack = viewModel::trackSelectedLayer,
+                        isTracking = trackingInProgress,
+                        trackingError = trackingError,
+                        canSplit = project.layers.firstOrNull { it.id == project.selectedLayerId }?.let {
+                            project.playheadMs > it.startTimelineMs && project.playheadMs < it.endTimelineMs
+                        } == true
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("TIMELINE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                Text(formatTime(project.playheadMs) + " / " + formatTime(project.durationMs), color = MutedText, fontSize = 12.sp)
+                Text("TIMELINE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                Text(formatTime(project.playheadMs) + " / " + formatTime(project.durationMs), color = MutedText, fontSize = 10.sp)
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Button(
-                    onClick = { exportLauncher.launch("AryaEditor.mp4") },
-                    enabled = project.clips.isNotEmpty() && !exporting,
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
-                ) { Text(if (exporting) "Exporting…" else "Export MP4") }
-            }
-            if (exportStatus != null) {
-                Text(exportStatus!!, color = Accent, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
-            }
-            if (exportError != null) {
-                Text(exportError!!, color = Color(0xFFFF8A80), fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
-            }
-            Spacer(Modifier.height(8.dp))
             TimelinePanel(
                 project = project,
                 thumbnailCache = thumbnailCache,
@@ -249,74 +295,21 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     val safeTarget = to.coerceIn(0, (project.clips.size - 1).coerceAtLeast(0))
                     viewModel.dispatch(EditorAction.MoveClip(from, safeTarget))
                 },
-                onTrim = { clip, start, end -> viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end)) },
+                onTrim = { clip, startMs, endMs -> viewModel.dispatch(EditorAction.TrimClip(clip.id, startMs, endMs)) },
                 onSeek = { time ->
                     viewModel.updatePlayheadFromPlayer(time)
                     seekPlayerToTimeline(player, project, time)
                 }
             )
-            Spacer(Modifier.height(12.dp))
-            ClipActions(
-                hasSelection = project.clips.any { it.id == project.selectedClipId },
-                canSplit = timelineToSourceTimeMs(project.clips, project.playheadMs)?.let {
-                    it.localTimeMs in 1 until it.clip.durationMs && it.clip.id == project.selectedClipId
-                } == true,
-                onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString())) },
-                onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedClip) },
-                onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString())) }
-            )
-            SelectedClipAudio(
-                clip = project.clips.firstOrNull { it.id == project.selectedClipId },
-                onChange = { clip, muted, volume ->
-                    viewModel.dispatch(EditorAction.SetClipAudio(clip.id, muted, volume))
-                }
-            )
-            Spacer(Modifier.height(16.dp))
-            Text("OVERLAY TRACKS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = { textDraft = "Text"; showTextDialog = true },
-                    enabled = project.durationMs > 0L,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
-                ) { Text("＋ Text") }
-                Button(
-                    onClick = { imagePicker.launch(arrayOf("image/*")) },
-                    enabled = project.durationMs > 0L,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = Color.White)
-                ) { Text("＋ Image") }
-            }
             OverlayTimelinePanel(
                 layers = project.layers,
                 durationMs = project.durationMs,
                 zoom = zoom,
                 selectedLayerId = project.selectedLayerId,
                 onSelect = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
-                onMove = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
-                onTrim = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) }
+                onMove = { id, startMs -> viewModel.dispatch(EditorAction.MoveLayer(id, startMs)) },
+                onTrim = { id, startMs, endMs -> viewModel.dispatch(EditorAction.TrimLayer(id, startMs, endMs)) }
             )
-            SelectedOverlayControls(
-                layer = project.layers.firstOrNull { it.id == project.selectedLayerId },
-                onTextChange = { layer, text ->
-                    viewModel.dispatch(EditorAction.UpdateLayerText(layer.id, text))
-                },
-                onSplit = { viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString())) },
-                onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString())) },
-                onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedLayer) },
-                onTrack = viewModel::trackSelectedLayer,
-                isTracking = trackingInProgress,
-                trackingError = trackingError,
-                canSplit = project.layers.firstOrNull { it.id == project.selectedLayerId }?.let {
-                    project.playheadMs > it.startTimelineMs && project.playheadMs < it.endTimelineMs
-                } == true
-            )
-            Spacer(Modifier.height(28.dp))
         }
     }
     if (showTextDialog) {
@@ -380,11 +373,12 @@ private fun PreviewPanel(
     selectedLayerId: String?,
     onSelectLayer: (String) -> Unit,
     onTransformLayer: (OverlayLayer, Float, Float) -> Unit,
-    onTogglePlay: () -> Unit
+    onTogglePlay: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column {
+    Column(modifier = modifier) {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().height(218.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black),
+            modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp)).background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
             if (hasVideo) {
