@@ -751,52 +751,73 @@ private fun TimelinePanel(
                                     .pointerInput(layer.id) {
                                         detectTapGestures(onTap = { onSelectLayer(layer.id) })
                                     }
-                                    .pointerInput(layer.id, zoom) {
+                                    .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs) {
                                         var pendingStart = layer.startTimelineMs
+                                        var totalDragPx = 0f
                                         detectDragGestures(
-                                            onDragStart = { pendingStart = layer.startTimelineMs; onSelectLayer(layer.id) },
+                                            onDragStart = { pendingStart = layer.startTimelineMs; totalDragPx = 0f; onSelectLayer(layer.id) },
+                                            onDragEnd = {
+                                                if (pendingStart != layer.startTimelineMs) onMoveLayer(layer.id, pendingStart)
+                                            },
+                                            onDragCancel = { pendingStart = layer.startTimelineMs },
                                             onDrag = { change, drag ->
                                                 change.consume()
-                                                pendingStart = (pendingStart + (drag.x / (zoom * density.density) * 1000f).toLong())
+                                                totalDragPx += drag.x
+                                                pendingStart = (layer.startTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
                                                     .coerceIn(0L, (project.durationMs - layer.durationMs).coerceAtLeast(0L))
-                                                onMoveLayer(layer.id, pendingStart)
                                             }
                                         )
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
-                                    Modifier.align(Alignment.CenterStart).width(7.dp).height(32.dp)
-                                        .background(Accent.copy(alpha = 0.85f))
-                                        .pointerInput(layer.id, zoom) {
+                                    Modifier.align(Alignment.CenterStart).width(minOf(48.dp, width / 2f)).height(32.dp)
+                                        .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs) {
                                             var pendingStart = layer.startTimelineMs
+                                            var totalDragPx = 0f
                                             detectDragGestures(
-                                                onDragStart = { pendingStart = layer.startTimelineMs; onSelectLayer(layer.id) },
+                                                onDragStart = { pendingStart = layer.startTimelineMs; totalDragPx = 0f; onSelectLayer(layer.id) },
+                                                onDragEnd = {
+                                                    if (pendingStart != layer.startTimelineMs) onTrimLayer(layer.id, pendingStart, layer.endTimelineMs)
+                                                },
+                                                onDragCancel = { pendingStart = layer.startTimelineMs },
                                                 onDrag = { change, drag ->
                                                     change.consume()
-                                                    pendingStart = (pendingStart + (drag.x / (zoom * density.density) * 1000f).toLong())
-                                                        .coerceIn(0L, layer.endTimelineMs - 1L)
-                                                    onTrimLayer(layer.id, pendingStart, layer.endTimelineMs)
+                                                    totalDragPx += drag.x
+                                                    val minimumDuration = minOf(100L, layer.durationMs.coerceAtLeast(1L))
+                                                    pendingStart = (layer.startTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
+                                                        .coerceIn(0L, (layer.endTimelineMs - minimumDuration).coerceAtLeast(0L))
                                                 }
                                             )
-                                        }
-                                )
+                                        },
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Box(Modifier.width(7.dp).height(32.dp).background(Accent.copy(alpha = 0.95f)))
+                                }
                                 Box(
-                                    Modifier.align(Alignment.CenterEnd).width(7.dp).height(32.dp)
-                                        .background(Accent.copy(alpha = 0.85f))
-                                        .pointerInput(layer.id, zoom) {
+                                    Modifier.align(Alignment.CenterEnd).width(minOf(48.dp, width / 2f)).height(32.dp)
+                                        .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs, project.durationMs) {
                                             var pendingEnd = layer.endTimelineMs
+                                            var totalDragPx = 0f
                                             detectDragGestures(
-                                                onDragStart = { pendingEnd = layer.endTimelineMs; onSelectLayer(layer.id) },
+                                                onDragStart = { pendingEnd = layer.endTimelineMs; totalDragPx = 0f; onSelectLayer(layer.id) },
+                                                onDragEnd = {
+                                                    if (pendingEnd != layer.endTimelineMs) onTrimLayer(layer.id, layer.startTimelineMs, pendingEnd)
+                                                },
+                                                onDragCancel = { pendingEnd = layer.endTimelineMs },
                                                 onDrag = { change, drag ->
                                                     change.consume()
-                                                    pendingEnd = (pendingEnd + (drag.x / (zoom * density.density) * 1000f).toLong())
-                                                        .coerceIn(layer.startTimelineMs + 1L, project.durationMs)
-                                                    onTrimLayer(layer.id, layer.startTimelineMs, pendingEnd)
+                                                    totalDragPx += drag.x
+                                                    val minimumDuration = minOf(100L, layer.durationMs.coerceAtLeast(1L))
+                                                    pendingEnd = (layer.endTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
+                                                        .coerceIn((layer.startTimelineMs + minimumDuration).coerceAtMost(project.durationMs), project.durationMs)
                                                 }
                                             )
-                                        }
-                                )
+                                        },
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    Box(Modifier.width(7.dp).height(32.dp).background(Accent.copy(alpha = 0.95f)))
+                                }
                                 Text(
                                     (if (layer.type == OverlayType.TEXT) "T " else "▧ ") + layer.name,
                                     color = if (selectedLayerId == layer.id) Color.Black else Color.White,
