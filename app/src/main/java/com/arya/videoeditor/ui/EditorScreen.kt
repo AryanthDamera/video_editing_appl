@@ -121,6 +121,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     var showProjectManager by remember { mutableStateOf(false) }
     val savedProjects by viewModel.savedProjects.collectAsState()
     val timelineScroll = rememberScrollState()
+    val timelineLanes = remember(project.layers) { buildOverlayLanes(project.layers) }
     val thumbnailCache = remember(context) { ThumbnailCache(context) }
 
     val picker = rememberLauncherForActivityResult(
@@ -201,13 +202,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            TopBar(project.name, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo, onProjects = { showProjectManager = true })
-            Text(
-                text = saveStatus,
-                color = MutedText,
-                fontSize = 10.sp,
-                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-            )
+            TopBar(project.name, saveStatus, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo, onProjects = { showProjectManager = true })
             PreviewPanel(
                 modifier = Modifier.fillMaxWidth(),
                 player = player,
@@ -252,25 +247,17 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                    Column(modifier = Modifier.width(48.dp).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TimelineToolButton("T", "Text", project.durationMs > 0L) {
-                            textDraft = "Text"
-                            showTextDialog = true
-                        }
-                        TimelineToolButton("▧", "Image", project.durationMs > 0L) {
-                            replacingImageLayerId = null
-                            imagePicker.launch(arrayOf("image/*"))
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        TimelineToolButton("▦", "Video", true) {
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                        }
-                    }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    TimelineTrackLabels(
+                        lanes = timelineLanes,
+                        onAddText = { textDraft = "Text"; showTextDialog = true },
+                        onAddImage = { replacingImageLayerId = null; imagePicker.launch(arrayOf("image/*")) },
+                        onAddVideo = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         TimelinePanel(
                             project = project,
-                            lanes = project.overlayLanes,
+                            lanes = timelineLanes,
                             thumbnailCache = thumbnailCache,
                             zoom = zoom,
                             scroll = timelineScroll,
@@ -453,6 +440,7 @@ private fun ProjectManagerDialog(
 @Composable
 private fun TopBar(
     projectName: String,
+    saveStatus: String,
     canUndo: Boolean,
     canRedo: Boolean,
     onUndo: () -> Unit,
@@ -460,12 +448,13 @@ private fun TopBar(
     onProjects: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 3.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text("ARYA", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
-            Text(projectName, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(projectName, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(saveStatus, color = MutedText, fontSize = 9.sp, maxLines = 1)
         }
         TextButton(onClick = onProjects) { Text("Projects", color = Accent, fontSize = 12.sp) }
         IconButton(onClick = onUndo, enabled = canUndo) {
@@ -491,7 +480,7 @@ private fun PreviewPanel(
 ) {
     Column {
         BoxWithConstraints(
-            modifier = modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black),
+            modifier = modifier.fillMaxWidth().height(184.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
             if (hasVideo) {
@@ -601,17 +590,70 @@ private fun OverlayImage(layer: OverlayLayer) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun TimelineToolButton(symbol: String, label: String, enabled: Boolean, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Panel).padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(34.dp)) {
-            Text(symbol, color = if (enabled) Accent else MutedText.copy(alpha = 0.4f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+private data class OverlayTimelineLane(val type: OverlayType, val layers: List<OverlayLayer>)
+
+private fun buildOverlayLanes(layers: List<OverlayLayer>): List<OverlayTimelineLane> {
+    val result = mutableListOf<OverlayTimelineLane>()
+    listOf(OverlayType.TEXT, OverlayType.IMAGE).forEach { type ->
+        val typedLayers = layers.filter { it.type == type }
+            .sortedWith(compareBy<OverlayLayer> { it.startTimelineMs }.thenBy { it.endTimelineMs })
+        val rows = mutableListOf<MutableList<OverlayLayer>>()
+        val rowEndTimes = mutableListOf<Long>()
+        typedLayers.forEach { layer ->
+            val rowIndex = rowEndTimes.indexOfFirst { it <= layer.startTimelineMs }
+            if (rowIndex < 0) {
+                rows += mutableListOf(layer)
+                rowEndTimes += layer.endTimelineMs
+            } else {
+                rows[rowIndex] += layer
+                rowEndTimes[rowIndex] = layer.endTimelineMs
+            }
         }
-        Text(label, color = if (enabled) MutedText else MutedText.copy(alpha = 0.4f), fontSize = 8.sp)
+        if (rows.isEmpty()) rows += mutableListOf()
+        rows.forEach { result += OverlayTimelineLane(type, it.toList()) }
+    }
+    return result
+}
+
+@Composable
+private fun TimelineTrackLabels(
+    lanes: List<OverlayTimelineLane>,
+    onAddText: () -> Unit,
+    onAddImage: () -> Unit,
+    onAddVideo: () -> Unit
+) {
+    Column(
+        modifier = Modifier.width(62.dp)
+            .height(32.dp + 38.dp * lanes.size + 82.dp)
+            .clip(RoundedCornerShape(topStart = 9.dp, bottomStart = 9.dp))
+            .background(Panel)
+    ) {
+        Box(Modifier.fillMaxWidth().height(32.dp).background(PanelSoft), contentAlignment = Alignment.Center) {
+            Text("TRACKS", color = MutedText, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+        }
+        lanes.forEach { lane ->
+            val isText = lane.type == OverlayType.TEXT
+            Row(
+                modifier = Modifier.fillMaxWidth().height(38.dp).padding(start = 5.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(if (isText) "TEXT" else "IMAGE", color = MutedText, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                IconButton(onClick = if (isText) onAddText else onAddImage, modifier = Modifier.size(28.dp)) {
+                    Text("+", color = Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(82.dp).padding(start = 5.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("VIDEO", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onAddVideo, modifier = Modifier.size(28.dp)) {
+                Text("+", color = Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 
@@ -619,7 +661,7 @@ private fun TimelineToolButton(symbol: String, label: String, enabled: Boolean, 
 @Composable
 private fun TimelinePanel(
     project: EditorProject,
-    lanes: List<List<OverlayLayer>>,
+    lanes: List<OverlayTimelineLane>,
     thumbnailCache: ThumbnailCache,
     zoom: Float,
     scroll: ScrollState,
@@ -641,7 +683,7 @@ private fun TimelinePanel(
     }
     val contentSeconds = (project.durationMs / 1000f).coerceAtLeast(5f)
     val timelineWidth = (contentSeconds * zoom).coerceAtLeast(320f).dp
-    val visibleLanes = if (lanes.isEmpty()) listOf(emptyList()) else lanes
+    val visibleLanes = lanes
     val laneHeight = 38.dp
     val timelineHeight = 32.dp + laneHeight * visibleLanes.size + 82.dp
 
@@ -689,7 +731,7 @@ private fun TimelinePanel(
                         modifier = Modifier.width(timelineWidth).height(laneHeight)
                             .background(if (laneIndex % 2 == 0) Color(0xFF20231D) else Color(0xFF1B1E19))
                     ) {
-                        lane.forEach { layer ->
+                        lane.layers.forEach { layer ->
                             val left = (layer.startTimelineMs / 1000f * zoom).dp
                             val width = (layer.durationMs / 1000f * zoom).coerceAtLeast(42f).dp
                             Box(
