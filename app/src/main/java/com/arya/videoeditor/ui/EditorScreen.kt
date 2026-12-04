@@ -205,8 +205,15 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 val index = player.currentMediaItemIndex
                 val activeClip = currentProject.clips[index]
                 player.volume = if (activeClip.isMuted) 0f else activeClip.volume
-                val timelineMs = timelineStartForClip(currentProject.clips, index) + player.currentPosition
-                viewModel.updatePlayheadFromPlayer(timelineMs)
+                // Do not publish identical playhead state every 50 ms while paused.
+                // Those redundant project emissions recompose the entire timeline and
+                // compete with the main-video trim handles for the UI thread.
+                if (player.isPlaying) {
+                    val timelineMs = timelineStartForClip(currentProject.clips, index) + player.currentPosition
+                    if (kotlin.math.abs(timelineMs - currentProject.playheadMs) >= 40L) {
+                        viewModel.updatePlayheadFromPlayer(timelineMs)
+                    }
+                }
             }
             delay(50L)
         }
@@ -590,6 +597,7 @@ private fun PreviewPanel(
                     var previewScale by remember(layer.id) { mutableFloatStateOf(layer.scale) }
                     var previewRotation by remember(layer.id) { mutableFloatStateOf(layer.rotationDegrees) }
                     val latestLayer by rememberUpdatedState(layer)
+                    val latestSelectedLayerId by rememberUpdatedState(selectedLayerId)
                     val latestOnSelect by rememberUpdatedState(onSelectLayer)
                     val latestOnTransform by rememberUpdatedState(onTransformLayer)
                     LaunchedEffect(layer.normalizedX, layer.normalizedY, layer.scale, layer.rotationDegrees) {
@@ -610,7 +618,7 @@ private fun PreviewPanel(
                             .pointerInput(layer.id) {
                                 detectTransformGestures { _, pan, zoomChange, rotationChange ->
                                     val current = latestLayer
-                                    if (selectedLayerId != current.id) latestOnSelect(current.id)
+                                    if (latestSelectedLayerId != current.id) latestOnSelect(current.id)
                                     val nextX = (previewX + pan.x / previewWidthPx).coerceIn(0f, 1f)
                                     val nextY = (previewY + pan.y / previewHeightPx).coerceIn(0f, 1f)
                                     val nextScale = (previewScale * zoomChange).coerceIn(0.25f, 4f)
