@@ -717,30 +717,32 @@ private fun OverlayTimelinePanel(
                     ) {
                         Box(
                             modifier = Modifier.align(Alignment.CenterStart).width(6.dp).height(42.dp)
-                                .pointerInput(layer.id, layer.startTimelineMs, zoom) {
-                                    detectDragGestures { change, drag ->
-                                        change.consume()
-                                        val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
-                                        onTrim(
-                                            layer.id,
-                                            (layer.startTimelineMs + deltaMs).coerceIn(0L, layer.endTimelineMs - 1L),
-                                            layer.endTimelineMs
-                                        )
-                                    }
+                                .pointerInput(layer.id, zoom) {
+                                    var pendingStart = layer.startTimelineMs
+                                    detectDragGestures(
+                                        onDragStart = { pendingStart = layer.startTimelineMs },
+                                        onDrag = { change, drag ->
+                                            change.consume()
+                                            val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
+                                            pendingStart = (pendingStart + deltaMs).coerceIn(0L, layer.endTimelineMs - 1L)
+                                            onTrim(layer.id, pendingStart, layer.endTimelineMs)
+                                        }
+                                    )
                                 }
                         )
                         Box(
                             modifier = Modifier.align(Alignment.CenterEnd).width(6.dp).height(42.dp)
-                                .pointerInput(layer.id, layer.endTimelineMs, zoom) {
-                                    detectDragGestures { change, drag ->
-                                        change.consume()
-                                        val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
-                                        onTrim(
-                                            layer.id,
-                                            layer.startTimelineMs,
-                                            (layer.endTimelineMs + deltaMs).coerceIn(layer.startTimelineMs + 1L, durationMs)
-                                        )
-                                    }
+                                .pointerInput(layer.id, zoom) {
+                                    var pendingEnd = layer.endTimelineMs
+                                    detectDragGestures(
+                                        onDragStart = { pendingEnd = layer.endTimelineMs },
+                                        onDrag = { change, drag ->
+                                            change.consume()
+                                            val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
+                                            pendingEnd = (pendingEnd + deltaMs).coerceIn(layer.startTimelineMs + 1L, durationMs)
+                                            onTrim(layer.id, layer.startTimelineMs, pendingEnd)
+                                        }
+                                    )
                                 }
                         )
                         Text(
