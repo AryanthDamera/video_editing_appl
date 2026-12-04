@@ -169,7 +169,7 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
                     type = OverlayType.IMAGE
                 )
                 next = project.withOverlayTrack(overlayTrack.copy(layers = overlayTrack.layers + layer))
-                    .copy(selectedLayerId = layer.id)
+                    .copy(selectedLayerId = layer.id, selectedClipId = null)
             }
         }
         is EditorAction.SelectLayer -> next = project.copy(selectedLayerId = action.layerId, selectedClipId = null)
