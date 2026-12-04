@@ -19,6 +19,7 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.Transformer
 import com.arya.videoeditor.data.EditorAction
 import com.arya.videoeditor.data.EditorProject
+import com.arya.videoeditor.data.EditorProjectStorage
 import com.arya.videoeditor.data.ObjectTrackingEngine
 import com.arya.videoeditor.data.timelineToSourceTimeMs
 import com.arya.videoeditor.data.VideoClip
@@ -29,6 +30,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -54,6 +57,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val _exportError = MutableStateFlow<String?>(null)
     val exportError: StateFlow<String?> = _exportError.asStateFlow()
     private var activeTransformer: Transformer? = null
+    private val projectStorage = EditorProjectStorage(application.filesDir)
+    private val _saveStatus = MutableStateFlow("Restoring project…")
+    val saveStatus: StateFlow<String> = _saveStatus.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val restored = withContext(Dispatchers.IO) { projectStorage.load() }
+            if (_project.value.clips.isEmpty() && _project.value.revision == 0L && restored != null) {
+                _project.value = restored
+                _saveStatus.value = "Project restored"
+            } else {
+                _saveStatus.value = "Autosave ready"
+            }
+            _project.collectLatest { snapshot ->
+                delay(700L)
+                val error = withContext(Dispatchers.IO) { projectStorage.save(snapshot) }
+                _saveStatus.value = if (error == null) "Saved on this device" else "Save failed: $error"
+            }
+        }
+    }
 
     fun dispatch(action: EditorAction, recordHistory: Boolean = true) {
         val current = _project.value

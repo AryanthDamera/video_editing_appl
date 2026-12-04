@@ -104,6 +104,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val exporting by viewModel.isExporting.collectAsState()
     val exportStatus by viewModel.exportStatus.collectAsState()
     val exportError by viewModel.exportError.collectAsState()
+    val saveStatus by viewModel.saveStatus.collectAsState()
     val context = LocalContext.current
     val player = remember(context) { ExoPlayer.Builder(context).build() }
     var playing by remember { mutableStateOf(false) }
@@ -182,6 +183,12 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)
         ) {
             TopBar(project.name, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo)
+            Text(
+                text = saveStatus,
+                color = MutedText,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+            )
             PreviewPanel(
                 player = player,
                 hasVideo = project.clips.isNotEmpty(),
