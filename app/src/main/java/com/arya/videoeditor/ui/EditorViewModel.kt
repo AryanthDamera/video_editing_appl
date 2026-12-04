@@ -64,20 +64,97 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val _saveStatus = MutableStateFlow("Restoring project…")
     val saveStatus: StateFlow<String> = _saveStatus.asStateFlow()
 
+    private val _savedProjects = MutableStateFlow<List<EditorProject>>(emptyList())
+    val savedProjects: StateFlow<List<EditorProject>> = _savedProjects.asStateFlow()
+
     init {
         viewModelScope.launch {
-            val restored = withContext(Dispatchers.IO) { projectStorage.load() }
+            val restoredData = withContext(Dispatchers.IO) {
+                projectStorage.loadProjects() to projectStorage.load()
+            }
+            _savedProjects.value = restoredData.first
+            val restored = restoredData.second
             if (_project.value.clips.isEmpty() && _project.value.revision == 0L && restored != null) {
                 _project.value = restored
+                if (restoredData.first.none { it.id == restored.id }) {
+                    withContext(Dispatchers.IO) { projectStorage.saveProject(restored) }
+                    refreshSavedProjects()
+                }
                 _saveStatus.value = "Project restored"
             } else {
                 _saveStatus.value = "Autosave ready"
             }
             _project.collectLatest { snapshot ->
                 delay(700L)
-                val error = withContext(Dispatchers.IO) { projectStorage.save(snapshot) }
+                val error = withContext(Dispatchers.IO) {
+                    projectStorage.save(snapshot) ?: projectStorage.saveProject(snapshot)
+                }
                 _saveStatus.value = if (error == null) "Saved on this device" else "Save failed: $error"
+                if (error == null) refreshSavedProjects()
             }
+        }
+    }
+
+    private suspend fun refreshSavedProjects() {
+        _savedProjects.value = withContext(Dispatchers.IO) { projectStorage.loadProjects() }
+    }
+
+    fun createProject(name: String = "Untitled project") {
+        val cleanName = name.trim().take(48).ifBlank { "Untitled project" }
+        val fresh = EditorProject.empty().copy(name = cleanName)
+        undoStack.clear()
+        redoStack.clear()
+        _project.value = fresh
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                projectStorage.save(fresh)
+                projectStorage.saveProject(fresh)
+            }
+            refreshSavedProjects()
+        }
+    }
+
+    fun openProject(id: String) {
+        if (id == _project.value.id) return
+        viewModelScope.launch {
+            val selected = withContext(Dispatchers.IO) { projectStorage.loadProject(id) } ?: return@launch
+            undoStack.clear()
+            redoStack.clear()
+            _project.value = selected
+            _saveStatus.value = "Opened project"
+            refreshSavedProjects()
+        }
+    }
+
+    fun renameProject(id: String, name: String) {
+        val cleanName = name.trim().take(48)
+        if (cleanName.isBlank()) return
+        viewModelScope.launch {
+            val existing = if (_project.value.id == id) _project.value
+                else withContext(Dispatchers.IO) { projectStorage.loadProject(id) } ?: return@launch
+            val renamed = existing.copy(name = cleanName)
+            if (_project.value.id == id) _project.value = renamed
+            withContext(Dispatchers.IO) {
+                projectStorage.saveProject(renamed)
+                if (_project.value.id == id) projectStorage.save(renamed)
+            }
+            refreshSavedProjects()
+        }
+    }
+
+    fun deleteProject(id: String) {
+        viewModelScope.launch {
+            val deleted = withContext(Dispatchers.IO) { projectStorage.deleteProject(id) }
+            if (!deleted) return@launch
+            if (_project.value.id == id) {
+                val next = withContext(Dispatchers.IO) { projectStorage.loadProjects().firstOrNull() }
+                    ?: EditorProject.empty()
+                undoStack.clear()
+                redoStack.clear()
+                _project.value = next
+                withContext(Dispatchers.IO) { projectStorage.save(next) }
+            }
+            refreshSavedProjects()
         }
     }
 
