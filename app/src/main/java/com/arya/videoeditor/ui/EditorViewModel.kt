@@ -5,6 +5,14 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
 import com.arya.videoeditor.data.EditorAction
 import com.arya.videoeditor.data.EditorProject
 import com.arya.videoeditor.data.ObjectTrackingEngine
@@ -18,6 +26,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
 import java.util.UUID
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -33,6 +43,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val trackingError: StateFlow<String?> = _trackingError.asStateFlow()
 
     fun clearTrackingError() { _trackingError.value = null }
+    private val _isExporting = MutableStateFlow(false)
+    val isExporting: StateFlow<Boolean> = _isExporting.asStateFlow()
+    private val _exportStatus = MutableStateFlow<String?>(null)
+    val exportStatus: StateFlow<String?> = _exportStatus.asStateFlow()
+    private val _exportError = MutableStateFlow<String?>(null)
+    val exportError: StateFlow<String?> = _exportError.asStateFlow()
+    private var activeTransformer: Transformer? = null
 
     fun dispatch(action: EditorAction, recordHistory: Boolean = true) {
         val current = _project.value
@@ -146,6 +163,93 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 _isTracking.value = false
             }
         }
+    }
+
+
+    @OptIn(UnstableApi::class)
+    fun exportProject(destinationUri: Uri) {
+        if (_isExporting.value) return
+        val clips = _project.value.clips
+        if (clips.isEmpty()) {
+            _exportError.value = "Add at least one video before exporting."
+            return
+        }
+        _isExporting.value = true
+        _exportError.value = null
+        _exportStatus.value = "Preparing video…"
+        val outputFile = File(getApplication<Application>().cacheDir, "arya-export-" + UUID.randomUUID() + ".mp4")
+        try {
+            val editedItems = clips.map { clip ->
+                val mediaItem = MediaItem.Builder()
+                    .setUri(Uri.parse(clip.sourceUri))
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(clip.trimStartMs)
+                            .setEndPositionMs(clip.trimEndMs)
+                            .build()
+                    )
+                    .build()
+                EditedMediaItem.Builder(mediaItem).setRemoveAudio(clip.isMuted).build()
+            }
+            val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
+            val composition = Composition.Builder(sequence).build()
+            val context = getApplication<Application>()
+            val listener = object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, result: ExportResult) {
+                    _exportStatus.value = "Copying finished video…"
+                    viewModelScope.launch(Dispatchers.IO) {
+                        try {
+                            val output = context.contentResolver.openOutputStream(destinationUri, "w")
+                                ?: throw IllegalStateException("Could not open the selected save location.")
+                            output.use { stream ->
+                                FileInputStream(outputFile).use { input -> input.copyTo(stream) }
+                            }
+                            withContext(Dispatchers.Main) {
+                                _exportStatus.value = "Export complete. Video saved."
+                            }
+                        } catch (error: Exception) {
+                            withContext(Dispatchers.Main) {
+                                _exportError.value = error.message ?: "Could not save the exported video."
+                                _exportStatus.value = null
+                            }
+                        } finally {
+                            outputFile.delete()
+                            withContext(Dispatchers.Main) {
+                                activeTransformer = null
+                                _isExporting.value = false
+                            }
+                        }
+                    }
+                }
+                override fun onError(
+                    composition: Composition,
+                    result: ExportResult,
+                    exception: ExportException
+                ) {
+                    outputFile.delete()
+                    activeTransformer = null
+                    _exportError.value = exception.message ?: "Video export failed."
+                    _exportStatus.value = null
+                    _isExporting.value = false
+                }
+            }
+            activeTransformer = Transformer.Builder(context).addListener(listener).build()
+            activeTransformer?.start(composition, outputFile.absolutePath)
+        } catch (error: Exception) {
+            outputFile.delete()
+            activeTransformer = null
+            _exportError.value = error.message ?: "Could not start video export."
+            _exportStatus.value = null
+            _isExporting.value = false
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun cancelExport() {
+        activeTransformer?.cancel()
+        activeTransformer = null
+        _isExporting.value = false
+        _exportStatus.value = null
     }
 
     fun updatePlayheadFromPlayer(timeMs: Long) {

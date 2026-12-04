@@ -101,6 +101,9 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val currentProject by rememberUpdatedState(project)
     val trackingInProgress by viewModel.isTracking.collectAsState()
     val trackingError by viewModel.trackingError.collectAsState()
+    val exporting by viewModel.isExporting.collectAsState()
+    val exportStatus by viewModel.exportStatus.collectAsState()
+    val exportError by viewModel.exportError.collectAsState()
     val context = LocalContext.current
     val player = remember(context) { ExoPlayer.Builder(context).build() }
     var playing by remember { mutableStateOf(false) }
@@ -112,6 +115,9 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris -> viewModel.importVideos(uris) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("video/mp4")
+    ) { uri -> if (uri != null) viewModel.exportProject(uri) }
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -208,6 +214,19 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             ) {
                 Text("TIMELINE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                 Text(formatTime(project.playheadMs) + " / " + formatTime(project.durationMs), color = MutedText, fontSize = 12.sp)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Button(
+                    onClick = { exportLauncher.launch("AryaEditor.mp4") },
+                    enabled = project.clips.isNotEmpty() && !exporting,
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
+                ) { Text(if (exporting) "Exporting…" else "Export MP4") }
+            }
+            if (exportStatus != null) {
+                Text(exportStatus!!, color = Accent, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
+            }
+            if (exportError != null) {
+                Text(exportError!!, color = Color(0xFFFF8A80), fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
             }
             Spacer(Modifier.height(8.dp))
             TimelinePanel(
