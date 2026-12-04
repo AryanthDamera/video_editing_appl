@@ -6,13 +6,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +49,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -273,6 +276,7 @@ private fun PreviewPanel(player: ExoPlayer, hasVideo: Boolean, isPlaying: Boolea
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun TimelinePanel(
     project: EditorProject,
     thumbnailCache: ThumbnailCache,
@@ -285,21 +289,31 @@ private fun TimelinePanel(
 ) {
     val scroll = rememberScrollState()
     val density = LocalDensity.current
+    val latestOnSeek by rememberUpdatedState(onSeek)
+    val transformState = rememberTransformableState { zoomChange, _, _ ->
+        onZoomChange(zoom * zoomChange)
+    }
     val contentSeconds = (project.durationMs / 1000f).coerceAtLeast(5f)
     val contentWidth = (contentSeconds * zoom).coerceAtLeast(320f).dp
 
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth().height(144.dp).clip(RoundedCornerShape(14.dp)).background(Panel)
-            .pointerInput(zoom) {
-                detectTransformGestures { _, _, zoomChange, _ -> onZoomChange(zoom * zoomChange) }
-            }
+            .transformable(state = transformState, canPan = { false })
     ) {
         val viewportWidthPx = with(density) { maxWidth.toPx() }
         LaunchedEffect(project.playheadMs, viewportWidthPx, zoom) {
-            if (project.durationMs > 0L) {
+            if (project.durationMs > 0L && !scroll.isScrollInProgress) {
                 val target = (project.playheadMs / 1000f * zoom * density.density - viewportWidthPx / 2f)
                     .roundToInt().coerceIn(0, scroll.maxValue)
                 scroll.scrollTo(target)
+            }
+        }
+        LaunchedEffect(scroll, viewportWidthPx, zoom, project.durationMs) {
+            snapshotFlow { scroll.isScrollInProgress to scroll.value }.collect { (userScrolling, offsetPx) ->
+                if (userScrolling && project.durationMs > 0L) {
+                    val centerTime = (((offsetPx + viewportWidthPx / 2f) / (zoom * density.density)) * 1000f).toLong()
+                    latestOnSeek(centerTime.coerceIn(0L, project.durationMs))
+                }
             }
         }
         Box(modifier = Modifier.fillMaxSize()) {
