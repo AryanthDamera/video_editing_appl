@@ -155,6 +155,36 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun replaceSelectedVideo(uri: Uri) {
+        val selectedId = _project.value.selectedClipId ?: return
+        viewModelScope.launch {
+            val replacement = withContext(Dispatchers.IO) {
+                runCatching {
+                    runCatching {
+                        getApplication<Application>().contentResolver.takePersistableUriPermission(
+                            uri,
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                    val retriever = MediaMetadataRetriever()
+                    val duration = try {
+                        retriever.setDataSource(getApplication<Application>(), uri)
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    } finally {
+                        retriever.release()
+                    }
+                    if (duration <= 0L) return@runCatching null
+                    val name = getApplication<Application>().contentResolver
+                        .query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                        ?: "Replacement video"
+                    VideoClip(sourceUri = uri.toString(), displayName = name, sourceDurationMs = duration)
+                }.getOrNull()
+            }
+            if (replacement != null) dispatch(EditorAction.ReplaceClip(selectedId, replacement))
+        }
+    }
+
     fun trackSelectedLayer() {
         if (_isTracking.value) return
         val snapshot = _project.value
