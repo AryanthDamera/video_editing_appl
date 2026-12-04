@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +83,7 @@ private val MutedText = Color(0xFFAEB3A7)
 @Composable
 fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val project by viewModel.project.collectAsState()
+    val currentProject by rememberUpdatedState(project)
     val context = LocalContext.current
     val player = remember(context) { ExoPlayer.Builder(context).build() }
     var playing by remember { mutableStateOf(false) }
@@ -124,9 +126,11 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     LaunchedEffect(player) {
         while (true) {
             playing = player.isPlaying
-            if (player.mediaItemCount > 0 && player.currentMediaItemIndex in project.clips.indices) {
+            if (player.mediaItemCount > 0 && player.currentMediaItemIndex in currentProject.clips.indices) {
                 val index = player.currentMediaItemIndex
-                val timelineMs = timelineStartForClip(project.clips, index) + player.currentPosition
+                val activeClip = currentProject.clips[index]
+                player.volume = if (activeClip.isMuted) 0f else activeClip.volume
+                val timelineMs = timelineStartForClip(currentProject.clips, index) + player.currentPosition
                 viewModel.updatePlayheadFromPlayer(timelineMs)
             }
             delay(120L)
@@ -180,7 +184,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     it.localTimeMs in 1 until it.clip.durationMs && it.clip.id == project.selectedClipId
                 } == true,
                 onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead) },
+                onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString())) },
                 onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedClip) },
                 onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString())) }
             )
