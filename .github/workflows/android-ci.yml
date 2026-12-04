@@ -49,4 +49,4 @@ jobs:
           fi
 
       - name: Run unit tests and assemble debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+        run: bash ./gradlew testDebugUnitTest assembleDebug --stacktrace
