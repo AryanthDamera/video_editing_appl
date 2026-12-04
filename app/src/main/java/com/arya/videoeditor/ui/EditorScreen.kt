@@ -124,11 +124,17 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val timelineLanes = remember(project.layers) { buildOverlayLanes(project.layers) }
     val thumbnailCache = remember(context) { ThumbnailCache(context) }
     val selectedClip = project.clips.firstOrNull { it.id == project.selectedClipId }
-    val splitPosition = timelineToSourceTimeMs(project.clips, project.playheadMs)
-    val canSplitSelectedClip = selectedClip != null &&
-        splitPosition != null &&
-        splitPosition.clip.id == selectedClip.id &&
-        splitPosition.localTimeMs in 1 until splitPosition.clip.durationMs
+    val selectedLayer = project.layers.firstOrNull { it.id == project.selectedLayerId }
+    val playheadVideoPosition = timelineToSourceTimeMs(project.clips, project.playheadMs)
+    // With no explicit overlay/clip selection, editing follows the video clip under the playhead.
+    val activeVideoClip = if (selectedLayer == null) selectedClip ?: playheadVideoPosition?.clip else null
+    val canSplitActiveItem = when {
+        selectedLayer != null -> project.playheadMs > selectedLayer.startTimelineMs &&
+            project.playheadMs < selectedLayer.endTimelineMs
+        activeVideoClip != null -> playheadVideoPosition?.clip?.id == activeVideoClip.id &&
+            playheadVideoPosition.localTimeMs in 1 until playheadVideoPosition.clip.durationMs
+        else -> false
+    }
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
@@ -247,19 +253,70 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 }
             }
             ClipActions(
-                hasSelection = selectedClip != null,
-                canSplit = canSplitSelectedClip,
+                hasSelection = activeVideoClip != null || selectedLayer != null,
+                canSplit = canSplitActiveItem,
                 onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString())) },
-                onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedClip) },
-                onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString())) },
-                onReplace = { replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                replaceLabel = "Replace"
+                onSplit = {
+                    if (selectedLayer != null) {
+                        viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString()))
+                    } else if (activeVideoClip != null) {
+                        if (project.selectedClipId != activeVideoClip.id) {
+                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
+                        }
+                        viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString()))
+                    }
+                },
+                onDelete = {
+                    if (selectedLayer != null) {
+                        viewModel.dispatch(EditorAction.DeleteSelectedLayer)
+                    } else if (activeVideoClip != null) {
+                        if (project.selectedClipId != activeVideoClip.id) {
+                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
+                        }
+                        viewModel.dispatch(EditorAction.DeleteSelectedClip)
+                    }
+                },
+                onDuplicate = {
+                    if (selectedLayer != null) {
+                        viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString()))
+                    } else if (activeVideoClip != null) {
+                        if (project.selectedClipId != activeVideoClip.id) {
+                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
+                        }
+                        viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString()))
+                    }
+                },
+                onReplace = {
+                    when (selectedLayer?.type) {
+                        OverlayType.IMAGE -> {
+                            replacingImageLayerId = selectedLayer.id
+                            imagePicker.launch(arrayOf("image/*"))
+                        }
+                        OverlayType.TEXT -> {
+                            editingLayerId = selectedLayer.id
+                            textDraft = selectedLayer.text
+                            showTextDialog = true
+                        }
+                        null -> {
+                            if (activeVideoClip != null) {
+                                if (project.selectedClipId != activeVideoClip.id) {
+                                    viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
+                                }
+                                replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            }
+                        }
+                    }
+                },
+                replaceLabel = if (selectedLayer?.type == OverlayType.TEXT) "Edit" else "Replace"
             )
             Row(modifier = Modifier.fillMaxWidth().padding(bottom = 3.dp), horizontalArrangement = Arrangement.End) {
                 Text(
-                    text = if (selectedClip != null) "TRIM SELECTED CLIP  •  DRAG YELLOW EDGE HANDLES" else "SELECT A VIDEO CLIP TO TRIM",
-                    color = if (selectedClip != null) Accent else MutedText,
+                    text = when {
+                        selectedLayer != null -> "SELECTED ${selectedLayer.type.name} LAYER"
+                        activeVideoClip != null -> "ACTIVE VIDEO  •  DRAG YELLOW EDGE HANDLES TO TRIM"
+                        else -> "PLAYHEAD HAS NO VIDEO CLIP"
+                    },
+                    color = if (selectedLayer != null || activeVideoClip != null) Accent else MutedText,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.35.sp
