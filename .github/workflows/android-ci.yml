@@ -36,7 +36,11 @@ jobs:
             exit 1
           fi
           echo "Using $SDKMANAGER"
+          # sdkmanager closes stdin after accepting all licenses; without this,
+          # Bash pipefail treats the expected SIGPIPE from yes as a failure.
+          set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
+          set -o pipefail
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-37" "build-tools;36.0.0"
 
       - name: Run unit tests and assemble debug APK
