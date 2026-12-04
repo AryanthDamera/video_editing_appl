@@ -267,21 +267,13 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                         }
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        OverlayTimelinePanel(
-                            lanes = project.overlayLanes,
-                            durationMs = project.durationMs,
-                            zoom = zoom,
-                            scroll = timelineScroll,
-                            selectedLayerId = project.selectedLayerId,
-                            onSelect = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
-                            onMove = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
-                            onTrim = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) }
-                        )
                         TimelinePanel(
                             project = project,
+                            lanes = project.overlayLanes,
                             thumbnailCache = thumbnailCache,
                             zoom = zoom,
                             scroll = timelineScroll,
+                            selectedLayerId = project.selectedLayerId,
                             onZoomChange = {
                                 zoom = it.coerceIn(20f, 160f)
                                 viewModel.dispatch(EditorAction.SetZoom(zoom), recordHistory = false)
@@ -292,6 +284,9 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                                 viewModel.dispatch(EditorAction.MoveClip(from, safeTarget))
                             },
                             onTrim = { clip, start, end -> viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end)) },
+                            onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
+                            onMoveLayer = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
+                            onTrimLayer = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) },
                             onSeek = { time ->
                                 viewModel.updatePlayheadFromPlayer(time)
                                 seekPlayerToTimeline(player, project, time)
@@ -623,13 +618,18 @@ private fun TimelineToolButton(symbol: String, label: String, enabled: Boolean, 
 @Composable
 private fun TimelinePanel(
     project: EditorProject,
+    lanes: List<List<OverlayLayer>>,
     thumbnailCache: ThumbnailCache,
     zoom: Float,
     scroll: ScrollState,
+    selectedLayerId: String?,
     onZoomChange: (Float) -> Unit,
     onSelect: (String) -> Unit,
     onMove: (Int, Int) -> Unit,
     onTrim: (VideoClip, Long, Long) -> Unit,
+    onSelectLayer: (String) -> Unit,
+    onMoveLayer: (String, Long) -> Unit,
+    onTrimLayer: (String, Long, Long) -> Unit,
     onSeek: (Long) -> Unit
 ) {
     val density = LocalDensity.current
@@ -640,9 +640,13 @@ private fun TimelinePanel(
     }
     val contentSeconds = (project.durationMs / 1000f).coerceAtLeast(5f)
     val timelineWidth = (contentSeconds * zoom).coerceAtLeast(320f).dp
+    val visibleLanes = if (lanes.isEmpty()) listOf(emptyList()) else lanes
+    val laneHeight = 38.dp
+    val timelineHeight = 32.dp + laneHeight * visibleLanes.size + 82.dp
 
     BoxWithConstraints(
-        modifier = Modifier.fillMaxWidth().height(118.dp).clip(RoundedCornerShape(8.dp)).background(Panel)
+        modifier = Modifier.fillMaxWidth().height(timelineHeight)
+            .clip(RoundedCornerShape(9.dp)).background(Panel)
             .transformable(state = transformState, canPan = { false })
     ) {
         val viewportWidthPx = with(density) { maxWidth.toPx() }
@@ -662,28 +666,112 @@ private fun TimelinePanel(
         }
         LaunchedEffect(scroll, viewportWidthPx, zoom, project.durationMs) {
             snapshotFlow { scroll.isScrollInProgress to scroll.value }.collect { (scrolling, offsetPx) ->
-                // Programmatic playhead-follow animation must never seek the player.
                 if (scrolling && !autoScrolling && project.durationMs > 0L) {
                     val centerTime = ((offsetPx / (zoom * density.density)) * 1000f).toLong()
                     latestOnSeek(centerTime.coerceIn(0L, project.durationMs))
                 }
             }
         }
-        val timelineViewportWidth = maxWidth
-        Box(modifier = Modifier.fillMaxSize()) {
+
+        val viewportWidth = maxWidth
+        Box(Modifier.fillMaxSize()) {
             Column(
-                modifier = Modifier.horizontalScroll(scroll).width(timelineWidth + timelineViewportWidth).fillMaxSize()
-                    .padding(horizontal = timelineViewportWidth / 2f)
+                modifier = Modifier.horizontalScroll(scroll)
+                    .width(timelineWidth + viewportWidth)
+                    .padding(horizontal = viewportWidth / 2f)
+                    .fillMaxHeight()
             ) {
                 TimelineRuler(durationMs = project.durationMs, width = timelineWidth, zoom = zoom)
-                Row(
-                    modifier = Modifier.width(timelineWidth).height(88.dp).pointerInput(project.durationMs, zoom, scroll.value) {
-                        detectTapGestures { point ->
-                            val pxPerSecond = zoom * density.density
-                            val time = ((scroll.value + point.x - viewportWidthPx / 2f) / pxPerSecond * 1000f).toLong()
-                            onSeek(time.coerceIn(0L, project.durationMs))
+
+                visibleLanes.forEachIndexed { laneIndex, lane ->
+                    Box(
+                        modifier = Modifier.width(timelineWidth).height(laneHeight)
+                            .background(if (laneIndex % 2 == 0) Color(0xFF20231D) else Color(0xFF1B1E19))
+                    ) {
+                        lane.forEach { layer ->
+                            val left = (layer.startTimelineMs / 1000f * zoom).dp
+                            val width = (layer.durationMs / 1000f * zoom).coerceAtLeast(42f).dp
+                            Box(
+                                modifier = Modifier.offset(x = left, y = 3.dp)
+                                    .width(width).height(32.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (selectedLayerId == layer.id) Accent else Color(0xFF58634A))
+                                    .border(
+                                        if (selectedLayerId == layer.id) 2.dp else 0.dp,
+                                        if (selectedLayerId == layer.id) Color.White else Color.Transparent,
+                                        RoundedCornerShape(5.dp)
+                                    )
+                                    .pointerInput(layer.id) {
+                                        detectTapGestures(onTap = { onSelectLayer(layer.id) })
+                                    }
+                                    .pointerInput(layer.id, zoom) {
+                                        var pendingStart = layer.startTimelineMs
+                                        detectDragGestures(
+                                            onDragStart = { pendingStart = layer.startTimelineMs; onSelectLayer(layer.id) },
+                                            onDrag = { change, drag ->
+                                                change.consume()
+                                                pendingStart = (pendingStart + (drag.x / (zoom * density.density) * 1000f).toLong())
+                                                    .coerceIn(0L, (project.durationMs - layer.durationMs).coerceAtLeast(0L))
+                                                onMoveLayer(layer.id, pendingStart)
+                                            }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    Modifier.align(Alignment.CenterStart).width(7.dp).height(32.dp)
+                                        .background(Accent.copy(alpha = 0.85f))
+                                        .pointerInput(layer.id, zoom) {
+                                            var pendingStart = layer.startTimelineMs
+                                            detectDragGestures(
+                                                onDragStart = { pendingStart = layer.startTimelineMs; onSelectLayer(layer.id) },
+                                                onDrag = { change, drag ->
+                                                    change.consume()
+                                                    pendingStart = (pendingStart + (drag.x / (zoom * density.density) * 1000f).toLong())
+                                                        .coerceIn(0L, layer.endTimelineMs - 1L)
+                                                    onTrimLayer(layer.id, pendingStart, layer.endTimelineMs)
+                                                }
+                                            )
+                                        }
+                                )
+                                Box(
+                                    Modifier.align(Alignment.CenterEnd).width(7.dp).height(32.dp)
+                                        .background(Accent.copy(alpha = 0.85f))
+                                        .pointerInput(layer.id, zoom) {
+                                            var pendingEnd = layer.endTimelineMs
+                                            detectDragGestures(
+                                                onDragStart = { pendingEnd = layer.endTimelineMs; onSelectLayer(layer.id) },
+                                                onDrag = { change, drag ->
+                                                    change.consume()
+                                                    pendingEnd = (pendingEnd + (drag.x / (zoom * density.density) * 1000f).toLong())
+                                                        .coerceIn(layer.startTimelineMs + 1L, project.durationMs)
+                                                    onTrimLayer(layer.id, layer.startTimelineMs, pendingEnd)
+                                                }
+                                            )
+                                        }
+                                )
+                                Text(
+                                    (if (layer.type == OverlayType.TEXT) "T " else "▧ ") + layer.name,
+                                    color = if (selectedLayerId == layer.id) Color.Black else Color.White,
+                                    fontSize = 9.sp,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 9.dp)
+                                )
+                            }
                         }
-                    },
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.width(timelineWidth).height(82.dp)
+                        .background(Color(0xFF1B1E19))
+                        .pointerInput(project.durationMs, zoom, scroll.value) {
+                            detectTapGestures { point ->
+                                val pxPerSecond = zoom * density.density
+                                val time = ((scroll.value + point.x - viewportWidthPx / 2f) / pxPerSecond * 1000f).toLong()
+                                onSeek(time.coerceIn(0L, project.durationMs))
+                            }
+                        },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     project.clips.forEachIndexed { index, clip ->
@@ -704,25 +792,27 @@ private fun TimelinePanel(
                     }
                 }
             }
+
             Box(
-                modifier = Modifier.align(Alignment.TopCenter).width(2.dp).fillMaxSize().background(Accent.copy(alpha = 0.92f))
+                modifier = Modifier.align(Alignment.TopCenter).width(2.dp).fillMaxHeight()
+                    .background(Accent.copy(alpha = 0.95f))
             )
             Box(
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 1.dp).size(width = 10.dp, height = 8.dp)
+                modifier = Modifier.align(Alignment.TopCenter).size(width = 12.dp, height = 9.dp)
                     .background(Accent, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
             )
         }
     }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text("PINCH TO ZOOM", color = MutedText, fontSize = 9.sp, letterSpacing = 1.sp)
-        Spacer(Modifier.width(10.dp))
-        Text("−", color = Color.White, fontSize = 17.sp)
-        Slider(value = zoom, onValueChange = onZoomChange, valueRange = 20f..160f, modifier = Modifier.width(112.dp))
-        Text("+", color = Color.White, fontSize = 17.sp)
+        Spacer(Modifier.width(8.dp))
+        Text("−", color = Color.White, fontSize = 16.sp)
+        Slider(value = zoom, onValueChange = onZoomChange, valueRange = 20f..160f, modifier = Modifier.width(104.dp))
+        Text("+", color = Color.White, fontSize = 16.sp)
     }
 }
 
@@ -844,87 +934,6 @@ private fun TimelineClipCard(
     }
 }
 
-@Composable
-private fun OverlayTimelinePanel(
-    lanes: List<List<OverlayLayer>>,
-    durationMs: Long,
-    zoom: Float,
-    scroll: ScrollState,
-    selectedLayerId: String?,
-    onSelect: (String) -> Unit,
-    onMove: (String, Long) -> Unit,
-    onTrim: (String, Long, Long) -> Unit
-) {
-    val density = LocalDensity.current
-    val contentWidth = (durationMs / 1000f * zoom).coerceAtLeast(320f).dp
-    val laneHeight = 40.dp
-    Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Panel).padding(vertical = 2.dp)
-    ) {
-        val visibleLanes = if (lanes.isEmpty()) listOf(emptyList()) else lanes
-        visibleLanes.forEach { lane ->
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(laneHeight)) {
-                BoxWithConstraints(modifier = Modifier.weight(1f).height(laneHeight)) {
-                    val viewportWidth = maxWidth
-                    Row(
-                        modifier = Modifier.horizontalScroll(scroll)
-                            .width(contentWidth + viewportWidth)
-                            .padding(horizontal = viewportWidth / 2f)
-                            .height(laneHeight)
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            lane.forEach { layer ->
-                                val left = (layer.startTimelineMs / 1000f * zoom).dp
-                                val width = (layer.durationMs / 1000f * zoom).coerceAtLeast(34f).dp
-                                Box(
-                                    modifier = Modifier.offset(x = left, y = 3.dp).width(width).height(34.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (selectedLayerId == layer.id) Accent else Color(0xFF58634A))
-                                        .border(if (selectedLayerId == layer.id) 2.dp else 0.dp, if (selectedLayerId == layer.id) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
-                                        .pointerInput(layer.id) { detectTapGestures(onTap = { onSelect(layer.id) }) }
-                                        .pointerInput(layer.id, zoom) {
-                                            var pendingStart = layer.startTimelineMs
-                                            detectDragGestures(onDragStart = { pendingStart = layer.startTimelineMs; onSelect(layer.id) },
-                                                onDrag = { change, drag ->
-                                                    change.consume()
-                                                    pendingStart += (drag.x / (zoom * density.density) * 1000f).toLong()
-                                                    onMove(layer.id, pendingStart)
-                                                })
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(Modifier.align(Alignment.CenterStart).width(6.dp).height(34.dp)
-                                        .pointerInput(layer.id, zoom) {
-                                            var pendingStart = layer.startTimelineMs
-                                            detectDragGestures(onDragStart = { pendingStart = layer.startTimelineMs },
-                                                onDrag = { change, drag ->
-                                                    change.consume()
-                                                    pendingStart = (pendingStart + (drag.x / (zoom * density.density) * 1000f).toLong()).coerceIn(0L, layer.endTimelineMs - 1L)
-                                                    onTrim(layer.id, pendingStart, layer.endTimelineMs)
-                                                })
-                                        })
-                                    Box(Modifier.align(Alignment.CenterEnd).width(6.dp).height(34.dp)
-                                        .pointerInput(layer.id, zoom) {
-                                            var pendingEnd = layer.endTimelineMs
-                                            detectDragGestures(onDragStart = { pendingEnd = layer.endTimelineMs },
-                                                onDrag = { change, drag ->
-                                                    change.consume()
-                                                    pendingEnd = (pendingEnd + (drag.x / (zoom * density.density) * 1000f).toLong()).coerceIn(layer.startTimelineMs + 1L, durationMs)
-                                                    onTrim(layer.id, layer.startTimelineMs, pendingEnd)
-                                                })
-                                        })
-                                    Text((if (layer.type == OverlayType.TEXT) "T " else "▧ ") + layer.name,
-                                        color = if (selectedLayerId == layer.id) Color.Black else Color.White,
-                                        fontSize = 9.sp, maxLines = 2, modifier = Modifier.padding(horizontal = 7.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 @Composable
 private fun SelectedOverlayControls(
     layer: OverlayLayer?,
