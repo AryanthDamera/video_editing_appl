@@ -8,7 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Lightweight correlation tracker. It follows a user-positioned overlay-sized region
@@ -155,6 +154,11 @@ fun positionAt(layer: OverlayLayer, clipId: String, sourceTimeMs: Long): LayerKe
     if (valid.isEmpty()) return null
     val before = valid.lastOrNull { it.sourceTimeMs <= sourceTimeMs }
     val after = valid.firstOrNull { it.sourceTimeMs >= sourceTimeMs }
+    if (samples.any { sample ->
+            sample.lost && sample.sourceTimeMs <= sourceTimeMs &&
+                (before == null || sample.sourceTimeMs > before.sourceTimeMs) &&
+                (after == null || sample.sourceTimeMs < after.sourceTimeMs)
+        }) return null
     if (before == null) return valid.first().toKeyframe()
     if (after == null) return valid.last().toKeyframe()
     if (before.sourceTimeMs == after.sourceTimeMs) return before.toKeyframe()
