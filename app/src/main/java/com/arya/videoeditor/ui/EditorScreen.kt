@@ -232,6 +232,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 },
                 onTogglePlay = { if (player.isPlaying) player.pause() else player.play() }
             )
+            val selectedOverlay = project.layers.firstOrNull { it.id == project.selectedLayerId }
+            val selectedVideo = project.clips.firstOrNull { it.id == project.selectedClipId }
             Column(
                 modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
             ) {
@@ -309,8 +311,6 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 }
             )
             Spacer(Modifier.height(12.dp))
-            val selectedOverlay = project.layers.firstOrNull { it.id == project.selectedLayerId }
-            val selectedVideo = project.clips.firstOrNull { it.id == project.selectedClipId }
             }
             ClipActions(
                 hasSelection = if (selectedOverlay != null) true else selectedVideo != null,
