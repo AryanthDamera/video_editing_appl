@@ -616,7 +616,7 @@ private fun PreviewPanel(
     Column(modifier = modifier.fillMaxWidth()) {
         BoxWithConstraints(
             modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.Black)
-                .pointerInput(selectedLayerId) {
+                .pointerInput(selectedLayerId, layers) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                         val target = layers.firstOrNull { it.id == selectedLayerId }
@@ -661,14 +661,16 @@ private fun PreviewPanel(
                                             angleDelta = Math.toDegrees(angle.toDouble()).toFloat()
                                         }
                                     }
-                                    if (dx != 0f || dy != 0f || zoomFactor != 1f || angleDelta != 0f) {
+                                    if (pointers.size >= 2 &&
+                                        (dx != 0f || dy != 0f || zoomFactor != 1f || angleDelta != 0f)
+                                    ) {
                                         x = (x + dx / size.width).coerceIn(0f, 1f)
                                         y = (y + dy / size.height).coerceIn(0f, 1f)
                                         scale = (scale * zoomFactor).coerceIn(0.05f, 10f)
                                         rotation = (rotation + angleDelta).coerceIn(-180f, 180f)
                                         changed = true
+                                        pointers.forEach { it.consume() }
                                     }
-                                    pointers.forEach { it.consume() }
                                 }
                             } while (pressed)
                             if (changed) onTransformLayer(target, x, y, scale, rotation)
@@ -726,6 +728,9 @@ private fun PreviewPanel(
                             .graphicsLayer(scaleX = if (layer.type == OverlayType.TEXT) 1f else previewScale, scaleY = if (layer.type == OverlayType.TEXT) 1f else previewScale, rotationZ = previewRotation)
                             .then(if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp)) else Modifier)
                             .sizeIn(minWidth = 112.dp, minHeight = 112.dp)
+                            .pointerInput(layer.id) {
+                                detectTapGestures(onTap = { onSelectLayer(layer.id) })
+                            }
                     ) {
                         if (selectedLayerId == layer.id) {
                             Box(
