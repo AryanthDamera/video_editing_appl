@@ -517,6 +517,7 @@ private fun TimelinePanel(
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     val latestOnSeek by rememberUpdatedState(onSeek)
+    var autoScrolling by remember { mutableStateOf(false) }
     val transformState = rememberTransformableState { zoomChange, _, _ ->
         onZoomChange(zoom * zoomChange)
     }
@@ -532,12 +533,20 @@ private fun TimelinePanel(
             if (project.durationMs > 0L && !scroll.isScrollInProgress) {
                 val target = (project.playheadMs / 1000f * zoom * density.density)
                     .roundToInt().coerceIn(0, scroll.maxValue)
-                scroll.animateScrollTo(target, animationSpec = tween(durationMillis = 100))
+                if (kotlin.math.abs(target - scroll.value) > 3) {
+                    autoScrolling = true
+                    try {
+                        scroll.animateScrollTo(target, animationSpec = tween(durationMillis = 90))
+                    } finally {
+                        autoScrolling = false
+                    }
+                }
             }
         }
         LaunchedEffect(scroll, viewportWidthPx, zoom, project.durationMs) {
-            snapshotFlow { scroll.isScrollInProgress to scroll.value }.collect { (userScrolling, offsetPx) ->
-                if (userScrolling && project.durationMs > 0L) {
+            snapshotFlow { scroll.isScrollInProgress to scroll.value }.collect { (scrolling, offsetPx) ->
+                // Programmatic playhead-follow animation must never seek the player.
+                if (scrolling && !autoScrolling && project.durationMs > 0L) {
                     val centerTime = ((offsetPx / (zoom * density.density)) * 1000f).toLong()
                     latestOnSeek(centerTime.coerceIn(0L, project.durationMs))
                 }
