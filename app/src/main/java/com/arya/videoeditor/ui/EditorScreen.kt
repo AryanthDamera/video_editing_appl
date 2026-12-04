@@ -111,11 +111,19 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris -> viewModel.importVideos(uris) }
     val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) viewModel.dispatch(
-            EditorAction.AddImageLayer(UUID.randomUUID().toString(), uri.toString(), project.playheadMs)
-        )
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.dispatch(
+                EditorAction.AddImageLayer(UUID.randomUUID().toString(), uri.toString(), project.playheadMs)
+            )
+        }
     }
 
     DisposableEffect(player) {
@@ -241,7 +249,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
                 ) { Text("＋ Text") }
                 Button(
-                    onClick = { imagePicker.launch("image/*") },
+                    onClick = { imagePicker.launch(arrayOf("image/*")) },
                     enabled = project.durationMs > 0L,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = Color.White)
