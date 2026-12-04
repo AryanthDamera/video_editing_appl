@@ -64,6 +64,26 @@ class OverlayLayerReducerTest {
     }
 
     @Test
+    fun trimmingVideoClampsOverlayEndAndRemovesLayersAfterNewEnd() {
+        val withLayers = reduceProject(
+            project(),
+            EditorAction.AddTextLayer("kept", "Keep", 7_000L, 3_000L)
+        )
+        val withSecond = reduceProject(
+            withLayers.copy(selectedLayerId = null),
+            EditorAction.AddTextLayer("removed", "Remove", 9_000L, 1_000L)
+        )
+        val trimmed = reduceProject(
+            withSecond,
+            EditorAction.TrimClip("clip", 0L, 8_000L)
+        )
+        assertEquals(1, trimmed.layers.size)
+        assertEquals("kept", trimmed.layers.single().id)
+        assertEquals(8_000L, trimmed.layers.single().endTimelineMs)
+        assertNull(trimmed.selectedLayerId)
+    }
+
+    @Test
     fun deleteSelectedLayerRemovesItAndClearsSelection() {
         val withLayer = reduceProject(project(), EditorAction.AddTextLayer("title", "Hello", 0L))
         val deleted = reduceProject(withLayer, EditorAction.DeleteSelectedLayer)
