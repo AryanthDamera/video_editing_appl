@@ -619,6 +619,8 @@ private fun TimelineToolButton(symbol: String, label: String, enabled: Boolean, 
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun TimelinePanel(
     project: EditorProject,
     thumbnailCache: ThumbnailCache,
