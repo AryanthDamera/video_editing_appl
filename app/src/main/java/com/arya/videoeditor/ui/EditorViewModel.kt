@@ -101,23 +101,30 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun createProject(name: String = "Untitled project") {
         val cleanName = name.trim().take(48).ifBlank { "Untitled project" }
+        val previous = _project.value
         val fresh = EditorProject.empty().copy(name = cleanName)
-        undoStack.clear()
-        redoStack.clear()
-        _project.value = fresh
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
+                projectStorage.saveProject(previous)
                 projectStorage.save(fresh)
                 projectStorage.saveProject(fresh)
             }
+            undoStack.clear()
+            redoStack.clear()
+            _project.value = fresh
             refreshSavedProjects()
         }
     }
 
     fun openProject(id: String) {
         if (id == _project.value.id) return
+        val previous = _project.value
         viewModelScope.launch {
-            val selected = withContext(Dispatchers.IO) { projectStorage.loadProject(id) } ?: return@launch
+            val selected = withContext(Dispatchers.IO) {
+                projectStorage.saveProject(previous)
+                projectStorage.loadProject(id)
+            } ?: return@launch
+            withContext(Dispatchers.IO) { projectStorage.save(selected) }
             undoStack.clear()
             redoStack.clear()
             _project.value = selected
