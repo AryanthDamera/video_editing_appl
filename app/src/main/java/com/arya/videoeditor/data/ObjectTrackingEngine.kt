@@ -5,6 +5,8 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.graphics.Bitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
@@ -45,6 +47,7 @@ object ObjectTrackingEngine {
 
             var time = startSourceTimeMs
             while (time <= endSourceTimeMs) {
+                currentCoroutineContext().ensureActive()
                 val bitmap = retriever.getFrameAtTime(time * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST)
                 if (bitmap == null) {
                     results += lostSample(time, previousCenterX, previousCenterY, halfW, halfH)
