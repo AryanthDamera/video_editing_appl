@@ -1050,23 +1050,7 @@ private fun TimelineClipCard(
             .clip(RoundedCornerShape(8.dp))
             .border(if (selected) 2.dp else 1.dp, if (selected) Accent else Color(0xFF41463B), RoundedCornerShape(8.dp))
             .background(PanelSoft)
-            .pointerInput(clip.id) { detectTapGestures(onTap = { onSelect() }) }
-            .pointerInput(clip.id, index, widthPx) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { dragDistance = 0f; onSelect() },
-                    onDragEnd = { dragDistance = 0f },
-                    onDragCancel = { dragDistance = 0f },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        dragDistance += amount.x
-                        if (abs(dragDistance) > widthPx * 0.55f) {
-                            val target = index + if (dragDistance > 0) 1 else -1
-                            onMove(index, target)
-                            dragDistance = 0f
-                        }
-                    }
-                )
-            },
+            .pointerInput(clip.id) { detectTapGestures(onTap = { onSelect() }) },
         contentAlignment = Alignment.Center
     ) {
         if (thumbnail != null) {
@@ -1080,6 +1064,28 @@ private fun TimelineClipCard(
             Box(Modifier.fillMaxSize().background(Color(0xFF34392F)))
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f)))
+        // Keep clip reordering in the center zone so it cannot steal trim-handle drags.
+        Box(
+            modifier = Modifier.align(Alignment.Center)
+                .width((width - minOf(48.dp, width / 2f) * 2f).coerceAtLeast(0.dp))
+                .height(78.dp)
+                .pointerInput(clip.id, index, widthPx) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { dragDistance = 0f; onSelect() },
+                        onDragEnd = { dragDistance = 0f },
+                        onDragCancel = { dragDistance = 0f },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            dragDistance += amount.x
+                            if (abs(dragDistance) > widthPx * 0.55f) {
+                                val target = index + if (dragDistance > 0) 1 else -1
+                                onMove(index, target)
+                                dragDistance = 0f
+                            }
+                        }
+                    )
+                }
+        )
         Text(
             text = clip.displayName,
             color = Color.White,
