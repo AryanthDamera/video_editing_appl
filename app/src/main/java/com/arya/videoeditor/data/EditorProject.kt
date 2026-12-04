@@ -82,6 +82,7 @@ data class OverlayLayer(
     val scale: Float = 1f,
     val rotationDegrees: Float = 0f,
     val keyframes: List<LayerKeyframe> = emptyList(),
+    val trackingClipId: String? = null,
     val trackingSamples: List<TrackingSample> = emptyList()
 ) {
     val durationMs: Long
