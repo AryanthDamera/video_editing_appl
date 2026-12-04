@@ -54,10 +54,10 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
         is EditorAction.ImportClips -> {
             if (action.clips.isNotEmpty()) {
                 next = project.withVideoTrack(videoTrack.copy(clips = videoTrack.clips + action.clips))
-                    .copy(selectedClipId = action.clips.last().id, playheadMs = 0L)
+                    .copy(selectedClipId = null, selectedLayerId = null, playheadMs = 0L)
             }
         }
-        is EditorAction.SelectClip -> next = project.copy(selectedClipId = action.clipId)
+        is EditorAction.SelectClip -> next = project.copy(selectedClipId = action.clipId, selectedLayerId = null)
         is EditorAction.SetPlayhead -> next = project.copy(playheadMs = action.timeMs.coerceIn(0L, project.durationMs))
         is EditorAction.SetZoom -> next = project.copy(zoom = action.zoom.coerceIn(20f, 160f))
         is EditorAction.MoveClip -> {
@@ -172,7 +172,7 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
                     .copy(selectedLayerId = layer.id)
             }
         }
-        is EditorAction.SelectLayer -> next = project.copy(selectedLayerId = action.layerId)
+        is EditorAction.SelectLayer -> next = project.copy(selectedLayerId = action.layerId, selectedClipId = null)
         is EditorAction.ReplaceLayerImage -> {
             val updated = overlayTrack.layers.map { layer ->
                 if (layer.id == action.layerId && layer.type == OverlayType.IMAGE) {
