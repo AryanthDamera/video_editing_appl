@@ -52,7 +52,7 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
         is EditorAction.ImportClips -> {
             if (action.clips.isNotEmpty()) {
                 next = project.withVideoTrack(videoTrack.copy(clips = videoTrack.clips + action.clips))
-                    .copy(selectedClipId = action.clips.last().id, playheadMs = project.durationMs)
+                    .copy(selectedClipId = action.clips.last().id, playheadMs = 0L)
             }
         }
         is EditorAction.SelectClip -> next = project.copy(selectedClipId = action.clipId)
