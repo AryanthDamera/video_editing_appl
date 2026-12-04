@@ -26,6 +26,7 @@ sealed interface EditorAction {
     ) : EditorAction
     data class SelectLayer(val layerId: String?) : EditorAction
     data class UpdateLayerText(val layerId: String, val text: String) : EditorAction
+    data class SetLayerTrackingSamples(val layerId: String, val clipId: String, val samples: List<TrackingSample>) : EditorAction
     data class UpdateLayerTransform(
         val layerId: String,
         val normalizedX: Float,
@@ -157,6 +158,15 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
                 if (layer.id == action.layerId && layer.type == OverlayType.TEXT) {
                     layer.copy(text = action.text, name = action.text.ifBlank { "Text" }.take(40))
                 } else layer
+            }
+            next = project.withOverlayTrack(overlayTrack.copy(layers = updated))
+        }
+        is EditorAction.SetLayerTrackingSamples -> {
+            val updated = overlayTrack.layers.map { layer ->
+                if (layer.id == action.layerId) layer.copy(
+                    trackingClipId = action.clipId,
+                    trackingSamples = action.samples.sortedBy { it.sourceTimeMs }
+                ) else layer
             }
             next = project.withOverlayTrack(overlayTrack.copy(layers = updated))
         }
