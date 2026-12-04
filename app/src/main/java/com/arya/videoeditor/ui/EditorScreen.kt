@@ -711,7 +711,7 @@ private fun PreviewPanel(
                                                 previewRotation = (previewRotation + rotation).coerceIn(-180f, 180f)
                                                 changed = true
                                             }
-                                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            event.changes.forEach { change -> if (change.pressed) change.consume() }
                                         }
                                     } while (anyPressed)
                                     if (changed) {
