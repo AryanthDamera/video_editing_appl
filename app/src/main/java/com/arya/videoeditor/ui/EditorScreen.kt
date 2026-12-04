@@ -71,6 +71,7 @@ import androidx.compose.ui.input.pointer.awaitFirstDown
 import androidx.compose.ui.input.pointer.calculatePan
 import androidx.compose.ui.input.pointer.calculateZoom
 import androidx.compose.ui.input.pointer.calculateRotation
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -672,9 +673,11 @@ private fun PreviewPanel(
                                     val current = latestLayer
                                     if (latestSelectedLayerId != current.id) latestOnSelect(current.id)
                                     var changed = false
+                                    var anyPressed: Boolean
                                     do {
                                         val event = awaitPointerEvent()
-                                        if (event.changes.any { it.pressed }) {
+                                        anyPressed = event.changes.any { it.pressed }
+                                        if (anyPressed) {
                                             val pan = event.calculatePan()
                                             val zoom = event.calculateZoom()
                                             val rotation = event.calculateRotation()
@@ -689,7 +692,7 @@ private fun PreviewPanel(
                                             }
                                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                                         }
-                                    } while (event.changes.any { it.pressed })
+                                    } while (anyPressed)
                                     if (changed) {
                                         latestOnTransform(current, previewX, previewY, previewScale, previewRotation)
                                     }
