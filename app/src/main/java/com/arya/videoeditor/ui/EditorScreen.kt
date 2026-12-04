@@ -621,12 +621,28 @@ private fun PreviewPanel(
         var gesturePreviewY by remember(selectedLayerId) { mutableFloatStateOf(0.5f) }
         var gesturePreviewScale by remember(selectedLayerId) { mutableFloatStateOf(1f) }
         var gesturePreviewRotation by remember(selectedLayerId) { mutableFloatStateOf(0f) }
+        val latestLayers by rememberUpdatedState(layers)
+        // Keep the final gesture transform visible until the committed project state catches up.
+        // This avoids briefly rendering the old position between pointer-up and StateFlow recomposition.
+        LaunchedEffect(layers, selectedLayerId) {
+            if (gesturePreviewActive) {
+                val committed = layers.firstOrNull { it.id == selectedLayerId }
+                if (committed == null ||
+                    (abs(committed.normalizedX - gesturePreviewX) < 0.0001f &&
+                     abs(committed.normalizedY - gesturePreviewY) < 0.0001f &&
+                     abs(committed.scale - gesturePreviewScale) < 0.0001f &&
+                     abs(committed.rotationDegrees - gesturePreviewRotation) < 0.0001f)
+                ) {
+                    gesturePreviewActive = false
+                }
+            }
+        }
         BoxWithConstraints(
             modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.Black)
-                .pointerInput(selectedLayerId, layers) {
+                .pointerInput(selectedLayerId) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                        val target = layers.firstOrNull { it.id == selectedLayerId }
+                        val target = latestLayers.firstOrNull { it.id == selectedLayerId }
                         if (target == null) {
                             do {
                                 val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -697,8 +713,18 @@ private fun PreviewPanel(
                                     }
                                 }
                             } while (pressed)
-                            if (changed) onTransformLayer(target, x, y, scale, rotation)
-                            gesturePreviewActive = false
+                            if (changed) {
+                                onTransformLayer(target, x, y, scale, rotation)
+                                // If the reducer has nothing new to commit, don't leave the
+                                // temporary graphics-layer transform active.
+                                if (abs(target.normalizedX - x) < 0.0001f &&
+                                    abs(target.normalizedY - y) < 0.0001f &&
+                                    abs(target.scale - scale) < 0.0001f &&
+                                    abs(target.rotationDegrees - rotation) < 0.0001f
+                                ) gesturePreviewActive = false
+                            } else {
+                                gesturePreviewActive = false
+                            }
                         }
                     }
                 },
