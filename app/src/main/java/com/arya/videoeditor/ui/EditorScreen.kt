@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -119,6 +120,9 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val context = LocalContext.current
     val player = remember(context) { ExoPlayer.Builder(context).build() }
     var playing by remember { mutableStateOf(false) }
+    // Keep user intent separate from isPlaying, which is false during inter-item buffering.
+    var playbackRequested by remember { mutableStateOf(false) }
+    val currentPlaybackRequested by rememberUpdatedState(playbackRequested)
     var zoom by remember { mutableFloatStateOf(project.zoom) }
     var showTextDialog by remember { mutableStateOf(false) }
     var textDraft by remember { mutableStateOf("Text") }
@@ -194,12 +198,32 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     }
 
     DisposableEffect(player) {
-        onDispose { player.release() }
+        val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Preserve continuous playback when ExoPlayer switches source videos.
+                if (currentPlaybackRequested) player.play()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                // Recover from a transition that clears playWhenReady, but never restart
+                // playback after the complete playlist reaches STATE_ENDED.
+                if (playbackState == Player.STATE_READY && currentPlaybackRequested &&
+                    !player.playWhenReady
+                ) {
+                    player.play()
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
     }
 
     LaunchedEffect(playbackMediaKey) {
         if (playbackSegments.isNotEmpty()) {
-            val wasPlaying = player.isPlaying
+            val wasPlaying = playbackRequested || player.playWhenReady
             val items = playbackSegments.map { segment ->
                 MediaItem.Builder()
                     .setUri(Uri.parse(segment.sourceUri))
@@ -217,13 +241,15 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             if (wasPlaying) player.play()
         } else {
             player.clearMediaItems()
+            playbackRequested = false
             playing = false
         }
     }
 
     LaunchedEffect(player) {
         while (true) {
-            playing = player.isPlaying
+            // Show pause while buffering so the transport doesn't imply playback was cancelled.
+            playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             val activePlaybackSegments = currentPlaybackSegments
             if (player.mediaItemCount > 0 && player.currentMediaItemIndex in activePlaybackSegments.indices) {
                 val segment = activePlaybackSegments[player.currentMediaItemIndex]
@@ -260,8 +286,17 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 onTransformLayer = { layer, x, y, scale, rotation ->
                     viewModel.dispatch(EditorAction.UpdateLayerTransform(layer.id, x, y, scale, rotation), recordHistory = true)
                 },
-                onTogglePlay = { if (player.isPlaying) player.pause() else player.play() },
+                onTogglePlay = {
+                    if (playbackRequested) {
+                        playbackRequested = false
+                        player.pause()
+                    } else {
+                        playbackRequested = true
+                        player.play()
+                    }
+                },
                 onSeekRelative = { deltaMs ->
+                    playbackRequested = false
                     player.pause()
                     playing = false
                     val target = (project.playheadMs + deltaMs).coerceIn(0L, project.durationMs)
@@ -320,32 +355,38 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                             viewModel.dispatch(EditorAction.SetZoom(zoom), recordHistory = false)
                         },
                         onSelect = {
+                            playbackRequested = false
                             player.pause()
                             playing = false
                             viewModel.dispatch(EditorAction.SelectClip(it), recordHistory = false)
                         },
                         onMove = { from, to ->
+                            playbackRequested = false
                             player.pause()
                             playing = false
                             val safeTarget = to.coerceIn(0, (project.clips.size - 1).coerceAtLeast(0))
                             viewModel.dispatch(EditorAction.MoveClip(from, safeTarget))
                         },
                         onTrim = { clip, start, end ->
+                            playbackRequested = false
                             player.pause()
                             playing = false
                             viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end))
                         },
                         onSelectLayer = {
+                            playbackRequested = false
                             player.pause()
                             playing = false
                             viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false)
                         },
                         onMoveLayer = { id, start ->
+                            playbackRequested = false
                             player.pause()
                             playing = false
                             viewModel.dispatch(EditorAction.MoveLayer(id, start))
                         },
                         onTrimLayer = { id, start, end ->
+                            playbackRequested = false
                             player.pause()
                             playing = false
                             viewModel.dispatch(EditorAction.TrimLayer(id, start, end))
@@ -353,6 +394,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                         onSeek = { time ->
                             // Manual timeline scrubbing always takes control from playback.
                             // Pause first so the player cannot advance over the user's seek.
+                            playbackRequested = false
                             player.pause()
                             playing = false
                             viewModel.updatePlayheadFromPlayer(time)
@@ -369,6 +411,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     // Stop the 50 ms playback/playhead update loop before changing the
                     // timeline. Splitting does not need a player re-prepare because adjacent
                     // pieces are kept in one playback segment.
+                    playbackRequested = false
                     player.pause()
                     playing = false
                     if (selectedLayer != null) {
