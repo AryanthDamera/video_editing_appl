@@ -286,62 +286,6 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     ) { Text(if (exporting) "Exporting…" else "Export") }
                 }
             }
-            ClipActions(
-                hasSelection = activeVideoClip != null || selectedLayer != null,
-                canSplit = canSplitActiveItem,
-                onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                onSplit = {
-                    if (selectedLayer != null) {
-                        viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString()))
-                    } else if (activeVideoClip != null) {
-                        if (project.selectedClipId != activeVideoClip.id) {
-                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
-                        }
-                        viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString()))
-                    }
-                },
-                onDelete = {
-                    if (selectedLayer != null) {
-                        viewModel.dispatch(EditorAction.DeleteSelectedLayer)
-                    } else if (activeVideoClip != null) {
-                        if (project.selectedClipId != activeVideoClip.id) {
-                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
-                        }
-                        viewModel.dispatch(EditorAction.DeleteSelectedClip)
-                    }
-                },
-                onDuplicate = {
-                    if (selectedLayer != null) {
-                        viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString()))
-                    } else if (activeVideoClip != null) {
-                        if (project.selectedClipId != activeVideoClip.id) {
-                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
-                        }
-                        viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString()))
-                    }
-                },
-                onReplace = {
-                    if (selectedLayer != null) {
-                        when (selectedLayer.type) {
-                            OverlayType.IMAGE -> {
-                                replacingImageLayerId = selectedLayer.id
-                                imagePicker.launch(arrayOf("image/*"))
-                            }
-                            OverlayType.TEXT -> {
-                                editingLayerId = selectedLayer.id
-                                textDraft = selectedLayer.text
-                                showTextDialog = true
-                            }
-                        }
-                    } else if (activeVideoClip != null) {
-                        if (project.selectedClipId != activeVideoClip.id) {
-                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
-                        }
-                        replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                    }
-                },
-                replaceLabel = if (selectedLayer?.type == OverlayType.TEXT) "Edit" else "Replace"
-            )
             Row(modifier = Modifier.fillMaxWidth().padding(bottom = 3.dp), horizontalArrangement = Arrangement.End) {
                 Text(
                     text = when {
@@ -417,6 +361,62 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     )
                 }
             }
+            ClipActions(
+                hasSelection = activeVideoClip != null || selectedLayer != null,
+                canSplit = canSplitActiveItem,
+                onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                onSplit = {
+                    if (selectedLayer != null) {
+                        viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString()))
+                    } else if (activeVideoClip != null) {
+                        if (project.selectedClipId != activeVideoClip.id) {
+                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
+                        }
+                        viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString()))
+                    }
+                },
+                onDelete = {
+                    if (selectedLayer != null) {
+                        viewModel.dispatch(EditorAction.DeleteSelectedLayer)
+                    } else if (activeVideoClip != null) {
+                        if (project.selectedClipId != activeVideoClip.id) {
+                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
+                        }
+                        viewModel.dispatch(EditorAction.DeleteSelectedClip)
+                    }
+                },
+                onDuplicate = {
+                    if (selectedLayer != null) {
+                        viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString()))
+                    } else if (activeVideoClip != null) {
+                        if (project.selectedClipId != activeVideoClip.id) {
+                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
+                        }
+                        viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString()))
+                    }
+                },
+                onReplace = {
+                    if (selectedLayer != null) {
+                        when (selectedLayer.type) {
+                            OverlayType.IMAGE -> {
+                                replacingImageLayerId = selectedLayer.id
+                                imagePicker.launch(arrayOf("image/*"))
+                            }
+                            OverlayType.TEXT -> {
+                                editingLayerId = selectedLayer.id
+                                textDraft = selectedLayer.text
+                                showTextDialog = true
+                            }
+                        }
+                    } else if (activeVideoClip != null) {
+                        if (project.selectedClipId != activeVideoClip.id) {
+                            viewModel.dispatch(EditorAction.SelectClip(activeVideoClip.id), recordHistory = false)
+                        }
+                        replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    }
+                },
+                replaceLabel = if (selectedLayer?.type == OverlayType.TEXT) "Edit" else "Replace"
+            )
         }
     }
     if (showProjectManager) {
