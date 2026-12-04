@@ -695,6 +695,9 @@ private fun OverlayTimelinePanel(
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (selectedLayerId == layer.id) Accent else Color(0xFF58634A))
                             .border(if (selectedLayerId == layer.id) 2.dp else 0.dp, if (selectedLayerId == layer.id) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
+                            .pointerInput(layer.id) {
+                                detectTapGestures(onTap = { onSelect(layer.id) })
+                            }
                             .pointerInput(layer.id, zoom) {
                                 var pendingStart = layer.startTimelineMs
                                 detectDragGestures(
