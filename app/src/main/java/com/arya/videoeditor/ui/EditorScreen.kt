@@ -611,10 +611,10 @@ private fun PreviewPanel(
                                 detectTransformGestures { _, pan, zoomChange, rotationChange ->
                                     val current = latestLayer
                                     if (selectedLayerId != current.id) latestOnSelect(current.id)
-                                    val nextX = (current.normalizedX + pan.x / previewWidthPx).coerceIn(0f, 1f)
-                                    val nextY = (current.normalizedY + pan.y / previewHeightPx).coerceIn(0f, 1f)
-                                    val nextScale = (current.scale * zoomChange).coerceIn(0.25f, 4f)
-                                    val nextRotation = (current.rotationDegrees + rotationChange).coerceIn(-180f, 180f)
+                                    val nextX = (previewX + pan.x / previewWidthPx).coerceIn(0f, 1f)
+                                    val nextY = (previewY + pan.y / previewHeightPx).coerceIn(0f, 1f)
+                                    val nextScale = (previewScale * zoomChange).coerceIn(0.25f, 4f)
+                                    val nextRotation = (previewRotation + rotationChange).coerceIn(-180f, 180f)
                                     previewX = nextX
                                     previewY = nextY
                                     previewScale = nextScale
