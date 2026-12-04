@@ -32,6 +32,7 @@ class TimelineLayerCanvasOverlay private constructor(
     private val clip: VideoClip,
     private val clipTimelineStartMs: Long,
     private val previewWidthPx: Float,
+    private val previewHeightPx: Float,
     private val density: Float,
     private val scaledDensity: Float,
     private val imageBitmap: Bitmap?
@@ -53,9 +54,19 @@ class TimelineLayerCanvasOverlay private constructor(
             clip.trimEndMs
         )
         val trackedPosition = positionAt(layer, clip.id, sourceTimeMs)
-        val centerX = ((trackedPosition?.normalizedX ?: layer.normalizedX).coerceIn(0f, 1f)) * canvas.width
-        val centerY = ((trackedPosition?.normalizedY ?: layer.normalizedY).coerceIn(0f, 1f)) * canvas.height
-        val previewScale = canvas.width / previewWidthPx.coerceAtLeast(1f)
+        val displayScale = min(
+            previewWidthPx / canvas.width.coerceAtLeast(1),
+            previewHeightPx / canvas.height.coerceAtLeast(1)
+        ).coerceAtLeast(0.0001f)
+        val displayedVideoWidth = canvas.width * displayScale
+        val displayedVideoHeight = canvas.height * displayScale
+        val letterboxLeft = (previewWidthPx - displayedVideoWidth) / 2f
+        val letterboxTop = (previewHeightPx - displayedVideoHeight) / 2f
+        val previewX = (trackedPosition?.normalizedX ?: layer.normalizedX).coerceIn(0f, 1f) * previewWidthPx
+        val previewY = (trackedPosition?.normalizedY ?: layer.normalizedY).coerceIn(0f, 1f) * previewHeightPx
+        val centerX = (previewX - letterboxLeft) / displayScale
+        val centerY = (previewY - letterboxTop) / displayScale
+        val previewScale = 1f / displayScale
 
         canvas.save()
         canvas.rotate(layer.rotationDegrees, centerX, centerY)
@@ -139,6 +150,7 @@ class TimelineLayerCanvasOverlay private constructor(
                 clip = clip,
                 clipTimelineStartMs = clipTimelineStartMs,
                 previewWidthPx = previewWidth,
+                previewHeightPx = 218f * metrics.density,
                 density = metrics.density,
                 scaledDensity = metrics.scaledDensity,
                 imageBitmap = bitmap
