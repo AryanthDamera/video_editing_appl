@@ -153,7 +153,7 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
                     type = OverlayType.TEXT
                 )
                 next = project.withOverlayTrack(overlayTrack.copy(layers = overlayTrack.layers + layer))
-                    .copy(selectedLayerId = layer.id)
+                    .copy(selectedLayerId = layer.id, selectedClipId = null)
             }
         }
         is EditorAction.AddImageLayer -> {
