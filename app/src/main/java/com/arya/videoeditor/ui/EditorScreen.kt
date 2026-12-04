@@ -538,10 +538,11 @@ private fun TimelinePanel(
                 }
             }
         }
+        val timelineViewportWidth = maxWidth
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
-                modifier = Modifier.horizontalScroll(scroll).width(timelineWidth + maxWidth).fillMaxSize()
-                    .padding(horizontal = maxWidth / 2f)
+                modifier = Modifier.horizontalScroll(scroll).width(timelineWidth + timelineViewportWidth).fillMaxSize()
+                    .padding(horizontal = timelineViewportWidth / 2f)
             ) {
                 TimelineRuler(durationMs = project.durationMs, width = timelineWidth, zoom = zoom)
                 Row(
