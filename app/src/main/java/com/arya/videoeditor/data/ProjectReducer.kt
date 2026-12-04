@@ -27,6 +27,7 @@ sealed interface EditorAction {
     ) : EditorAction
     data class SelectLayer(val layerId: String?) : EditorAction
     data class UpdateLayerText(val layerId: String, val text: String) : EditorAction
+    data class ReplaceLayerImage(val layerId: String, val imageUri: String, val name: String = "Image") : EditorAction
     data class SetLayerTrackingSamples(val layerId: String, val clipId: String, val samples: List<TrackingSample>) : EditorAction
     data class UpdateLayerTransform(
         val layerId: String,
@@ -172,6 +173,14 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
             }
         }
         is EditorAction.SelectLayer -> next = project.copy(selectedLayerId = action.layerId)
+        is EditorAction.ReplaceLayerImage -> {
+            val updated = overlayTrack.layers.map { layer ->
+                if (layer.id == action.layerId && layer.type == OverlayType.IMAGE) {
+                    layer.copy(imageUri = action.imageUri, name = action.name, trackingSamples = emptyList(), trackingClipId = null)
+                } else layer
+            }
+            next = project.withOverlayTrack(overlayTrack.copy(layers = updated))
+        }
         is EditorAction.UpdateLayerText -> {
             val updated = overlayTrack.layers.map { layer ->
                 if (layer.id == action.layerId && layer.type == OverlayType.TEXT) {
