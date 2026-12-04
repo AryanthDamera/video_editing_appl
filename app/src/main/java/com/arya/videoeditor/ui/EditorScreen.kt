@@ -589,17 +589,14 @@ private fun PreviewPanel(
                     var previewY by remember(layer.id) { mutableFloatStateOf(layer.normalizedY) }
                     var previewScale by remember(layer.id) { mutableFloatStateOf(layer.scale) }
                     var previewRotation by remember(layer.id) { mutableFloatStateOf(layer.rotationDegrees) }
-                    var isTransforming by remember(layer.id) { mutableStateOf(false) }
                     val latestLayer by rememberUpdatedState(layer)
                     val latestOnSelect by rememberUpdatedState(onSelectLayer)
                     val latestOnTransform by rememberUpdatedState(onTransformLayer)
                     LaunchedEffect(layer.normalizedX, layer.normalizedY, layer.scale, layer.rotationDegrees) {
-                        if (!isTransforming) {
-                            previewX = layer.normalizedX
-                            previewY = layer.normalizedY
-                            previewScale = layer.scale
-                            previewRotation = layer.rotationDegrees
-                        }
+                        previewX = layer.normalizedX
+                        previewY = layer.normalizedY
+                        previewScale = layer.scale
+                        previewRotation = layer.rotationDegrees
                     }
                     Box(
                         modifier = Modifier
@@ -611,26 +608,19 @@ private fun PreviewPanel(
                             .graphicsLayer(scaleX = previewScale, scaleY = previewScale, rotationZ = previewRotation)
                             .then(if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp)) else Modifier)
                             .pointerInput(layer.id) {
-                                var currentX = latestLayer.normalizedX
-                                var currentY = latestLayer.normalizedY
-                                var currentScale = latestLayer.scale
-                                var currentRotation = latestLayer.rotationDegrees
-                                var changed = false
                                 detectTransformGestures { _, pan, zoomChange, rotationChange ->
-                                    if (selectedLayerId != layer.id) latestOnSelect(layer.id)
-                                    isTransforming = true
-                                    changed = true
-                                    currentX = (currentX + pan.x / previewWidthPx).coerceIn(0f, 1f)
-                                    currentY = (currentY + pan.y / previewHeightPx).coerceIn(0f, 1f)
-                                    currentScale = (currentScale * zoomChange).coerceIn(0.25f, 4f)
-                                    currentRotation = (currentRotation + rotationChange).coerceIn(-180f, 180f)
-                                    previewX = currentX
-                                    previewY = currentY
-                                    previewScale = currentScale
-                                    previewRotation = currentRotation
+                                    val current = latestLayer
+                                    if (selectedLayerId != current.id) latestOnSelect(current.id)
+                                    val nextX = (current.normalizedX + pan.x / previewWidthPx).coerceIn(0f, 1f)
+                                    val nextY = (current.normalizedY + pan.y / previewHeightPx).coerceIn(0f, 1f)
+                                    val nextScale = (current.scale * zoomChange).coerceIn(0.25f, 4f)
+                                    val nextRotation = (current.rotationDegrees + rotationChange).coerceIn(-180f, 180f)
+                                    previewX = nextX
+                                    previewY = nextY
+                                    previewScale = nextScale
+                                    previewRotation = nextRotation
+                                    latestOnTransform(current, nextX, nextY, nextScale, nextRotation)
                                 }
-                                if (changed) latestOnTransform(latestLayer, currentX, currentY, currentScale, currentRotation)
-                                isTransforming = false
                             }
                             .pointerInput(layer.id) {
                                 detectTapGestures(onTap = { latestOnSelect(layer.id) })
