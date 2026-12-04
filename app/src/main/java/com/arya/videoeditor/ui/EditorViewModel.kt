@@ -6,12 +6,14 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.ToInt16PcmAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.Transformer
 import com.arya.videoeditor.data.EditorAction
 import com.arya.videoeditor.data.EditorProject
@@ -189,7 +191,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             .build()
                     )
                     .build()
-                EditedMediaItem.Builder(mediaItem).setRemoveAudio(clip.isMuted).build()
+                val itemBuilder = EditedMediaItem.Builder(mediaItem).setRemoveAudio(clip.isMuted)
+                if (!clip.isMuted) {
+                    itemBuilder.setEffects(Effects(listOf(ToInt16PcmAudioProcessor()), emptyList()))
+                }
+                itemBuilder.build()
             }
             val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
             val composition = Composition.Builder(sequence).build()
