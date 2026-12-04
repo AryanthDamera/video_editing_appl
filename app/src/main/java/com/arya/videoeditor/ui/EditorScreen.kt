@@ -675,8 +675,7 @@ private fun OverlayImage(layer: OverlayLayer) {
         Image(
             bitmap = bitmap!!.asImageBitmap(),
             contentDescription = "Overlay image",
-            modifier = Modifier.size(width = 112.dp * layer.scale, height = 112.dp * layer.scale)
-                .graphicsLayer(rotationZ = layer.rotationDegrees),
+            modifier = Modifier.size(width = 112.dp, height = 112.dp),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit
         )
     } else {
