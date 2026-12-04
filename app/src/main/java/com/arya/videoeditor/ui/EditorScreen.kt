@@ -1313,14 +1313,15 @@ private fun buildPlaybackSegments(clips: List<VideoClip>): List<PlaybackSegment>
 
     clips.forEach { clip ->
         val previous = segments.lastOrNull()
-        val canJoinPrevious = previous != null &&
-            previous.sourceUri == clip.sourceUri &&
-            previous.sourceEndMs == clip.trimStartMs &&
-            previous.clips.last().isMuted == clip.isMuted &&
-            previous.clips.last().volume == clip.volume
+        val canJoinPrevious = previous?.let {
+            it.sourceUri == clip.sourceUri &&
+                it.sourceEndMs == clip.trimStartMs &&
+                it.clips.last().isMuted == clip.isMuted &&
+                it.clips.last().volume == clip.volume
+        } == true
 
-        if (canJoinPrevious) {
-            segments[segments.lastIndex] = previous!!.copy(
+        if (canJoinPrevious && previous != null) {
+            segments[segments.lastIndex] = previous.copy(
                 sourceEndMs = clip.trimEndMs,
                 clips = previous.clips + clip
             )
