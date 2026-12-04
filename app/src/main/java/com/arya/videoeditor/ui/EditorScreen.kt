@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -116,6 +117,9 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris -> viewModel.importVideos(uris) }
+    val replacePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) viewModel.replaceSelectedVideo(uri) }
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4")
     ) { uri -> if (uri != null) viewModel.exportProject(uri) }
@@ -236,42 +240,6 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 Text(exportError!!, color = Color(0xFFFF8A80), fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
             }
             Spacer(Modifier.height(8.dp))
-            TimelinePanel(
-                project = project,
-                thumbnailCache = thumbnailCache,
-                zoom = zoom,
-                onZoomChange = {
-                    zoom = it.coerceIn(20f, 160f)
-                    viewModel.dispatch(EditorAction.SetZoom(zoom), recordHistory = false)
-                },
-                onSelect = { viewModel.dispatch(EditorAction.SelectClip(it), recordHistory = false) },
-                onMove = { from, to ->
-                    val safeTarget = to.coerceIn(0, (project.clips.size - 1).coerceAtLeast(0))
-                    viewModel.dispatch(EditorAction.MoveClip(from, safeTarget))
-                },
-                onTrim = { clip, start, end -> viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end)) },
-                onSeek = { time ->
-                    viewModel.updatePlayheadFromPlayer(time)
-                    seekPlayerToTimeline(player, project, time)
-                }
-            )
-            Spacer(Modifier.height(12.dp))
-            ClipActions(
-                hasSelection = project.clips.any { it.id == project.selectedClipId },
-                canSplit = timelineToSourceTimeMs(project.clips, project.playheadMs)?.let {
-                    it.localTimeMs in 1 until it.clip.durationMs && it.clip.id == project.selectedClipId
-                } == true,
-                onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString())) },
-                onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedClip) },
-                onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString())) }
-            )
-            SelectedClipAudio(
-                clip = project.clips.firstOrNull { it.id == project.selectedClipId },
-                onChange = { clip, muted, volume ->
-                    viewModel.dispatch(EditorAction.SetClipAudio(clip.id, muted, volume))
-                }
-            )
             Spacer(Modifier.height(16.dp))
             Text("OVERLAY TRACKS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             Spacer(Modifier.height(8.dp))
@@ -300,6 +268,43 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 onSelect = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
                 onMove = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
                 onTrim = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) }
+            )
+            TimelinePanel(
+                project = project,
+                thumbnailCache = thumbnailCache,
+                zoom = zoom,
+                onZoomChange = {
+                    zoom = it.coerceIn(20f, 160f)
+                    viewModel.dispatch(EditorAction.SetZoom(zoom), recordHistory = false)
+                },
+                onSelect = { viewModel.dispatch(EditorAction.SelectClip(it), recordHistory = false) },
+                onMove = { from, to ->
+                    val safeTarget = to.coerceIn(0, (project.clips.size - 1).coerceAtLeast(0))
+                    viewModel.dispatch(EditorAction.MoveClip(from, safeTarget))
+                },
+                onTrim = { clip, start, end -> viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end)) },
+                onSeek = { time ->
+                    viewModel.updatePlayheadFromPlayer(time)
+                    seekPlayerToTimeline(player, project, time)
+                }
+            )
+            Spacer(Modifier.height(12.dp))
+            ClipActions(
+                hasSelection = project.clips.any { it.id == project.selectedClipId },
+                canSplit = timelineToSourceTimeMs(project.clips, project.playheadMs)?.let {
+                    it.localTimeMs in 1 until it.clip.durationMs && it.clip.id == project.selectedClipId
+                } == true,
+                onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString())) },
+                onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedClip) },
+                onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString())) },
+                onReplace = { replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+            )
+            SelectedClipAudio(
+                clip = project.clips.firstOrNull { it.id == project.selectedClipId },
+                onChange = { clip, muted, volume ->
+                    viewModel.dispatch(EditorAction.SetClipAudio(clip.id, muted, volume))
+                }
             )
             SelectedOverlayControls(
                 layer = project.layers.firstOrNull { it.id == project.selectedLayerId },
@@ -527,7 +532,7 @@ private fun TimelinePanel(
             if (project.durationMs > 0L && !scroll.isScrollInProgress) {
                 val target = (project.playheadMs / 1000f * zoom * density.density)
                     .roundToInt().coerceIn(0, scroll.maxValue)
-                scroll.scrollTo(target)
+                scroll.animateScrollTo(target, animationSpec = tween(durationMillis = 100))
             }
         }
         LaunchedEffect(scroll, viewportWidthPx, zoom, project.durationMs) {
@@ -876,7 +881,8 @@ private fun ClipActions(
     onAdd: () -> Unit,
     onSplit: () -> Unit,
     onDelete: () -> Unit,
-    onDuplicate: () -> Unit
+    onDuplicate: () -> Unit,
+    onReplace: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(8.dp),
@@ -885,6 +891,7 @@ private fun ClipActions(
     ) {
         ActionButton("＋", "Add", true, onAdd)
         ActionButton("✂", "Split", canSplit, onSplit)
+        ActionButton("⇄", "Replace", hasSelection, onReplace)
         ActionButton("▣", "Copy", hasSelection, onDuplicate)
         ActionButton("⌫", "Delete", hasSelection, onDelete)
     }
