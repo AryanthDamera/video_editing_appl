@@ -1,6 +1,7 @@
 package com.arya.videoeditor.ui
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -29,11 +30,15 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -53,6 +58,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -69,11 +75,15 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.arya.videoeditor.data.EditorAction
 import com.arya.videoeditor.data.EditorProject
+import com.arya.videoeditor.data.OverlayLayer
+import com.arya.videoeditor.data.OverlayType
 import com.arya.videoeditor.data.ThumbnailCache
 import com.arya.videoeditor.data.VideoClip
 import com.arya.videoeditor.data.timelineStartForClip
 import com.arya.videoeditor.data.timelineToSourceTimeMs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
 import java.util.UUID
 import kotlin.math.abs
@@ -93,11 +103,20 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val player = remember(context) { ExoPlayer.Builder(context).build() }
     var playing by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(project.zoom) }
+    var showTextDialog by remember { mutableStateOf(false) }
+    var textDraft by remember { mutableStateOf("Text") }
     val thumbnailCache = remember(context) { ThumbnailCache(context) }
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris -> viewModel.importVideos(uris) }
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) viewModel.dispatch(
+            EditorAction.AddImageLayer(UUID.randomUUID().toString(), uri.toString(), project.playheadMs)
+        )
+    }
 
     DisposableEffect(player) {
         onDispose { player.release() }
@@ -151,6 +170,15 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 player = player,
                 hasVideo = project.clips.isNotEmpty(),
                 isPlaying = playing,
+                layers = project.layers.filter { it.isVisibleAt(project.playheadMs) },
+                selectedLayerId = project.selectedLayerId,
+                onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
+                onTransformLayer = { layer, x, y ->
+                    viewModel.dispatch(
+                        EditorAction.UpdateLayerTransform(layer.id, x, y, layer.scale, layer.rotationDegrees),
+                        recordHistory = false
+                    )
+                },
                 onTogglePlay = { if (player.isPlaying) player.pause() else player.play() }
             )
             Spacer(Modifier.height(14.dp))
@@ -199,8 +227,74 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     viewModel.dispatch(EditorAction.SetClipAudio(clip.id, muted, volume))
                 }
             )
+            Spacer(Modifier.height(16.dp))
+            Text("OVERLAY TRACKS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { textDraft = "Text"; showTextDialog = true },
+                    enabled = project.durationMs > 0L,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
+                ) { Text("＋ Text") }
+                Button(
+                    onClick = { imagePicker.launch("image/*") },
+                    enabled = project.durationMs > 0L,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = PanelSoft, contentColor = Color.White)
+                ) { Text("＋ Image") }
+            }
+            OverlayTimelinePanel(
+                layers = project.layers,
+                durationMs = project.durationMs,
+                zoom = zoom,
+                selectedLayerId = project.selectedLayerId,
+                onSelect = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
+                onMove = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
+                onTrim = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) }
+            )
+            SelectedOverlayControls(
+                layer = project.layers.firstOrNull { it.id == project.selectedLayerId },
+                onTextChange = { layer, text ->
+                    viewModel.dispatch(EditorAction.UpdateLayerText(layer.id, text))
+                },
+                onSplit = { viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString())) },
+                onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString())) },
+                onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedLayer) },
+                canSplit = project.layers.firstOrNull { it.id == project.selectedLayerId }?.let {
+                    project.playheadMs > it.startTimelineMs && project.playheadMs < it.endTimelineMs
+                } == true
+            )
             Spacer(Modifier.height(28.dp))
         }
+    }
+    if (showTextDialog) {
+        AlertDialog(
+            onDismissRequest = { showTextDialog = false },
+            title = { Text("Add text overlay") },
+            text = {
+                OutlinedTextField(
+                    value = textDraft,
+                    onValueChange = { textDraft = it },
+                    label = { Text("Text") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (project.durationMs > 0L) viewModel.dispatch(
+                        EditorAction.AddTextLayer(UUID.randomUUID().toString(), textDraft, project.playheadMs)
+                    )
+                    showTextDialog = false
+                }) { Text("Add") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTextDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -230,9 +324,18 @@ private fun TopBar(
 }
 
 @Composable
-private fun PreviewPanel(player: ExoPlayer, hasVideo: Boolean, isPlaying: Boolean, onTogglePlay: () -> Unit) {
+private fun PreviewPanel(
+    player: ExoPlayer,
+    hasVideo: Boolean,
+    isPlaying: Boolean,
+    layers: List<OverlayLayer>,
+    selectedLayerId: String?,
+    onSelectLayer: (String) -> Unit,
+    onTransformLayer: (OverlayLayer, Float, Float) -> Unit,
+    onTogglePlay: () -> Unit
+) {
     Column {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier.fillMaxWidth().height(218.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
@@ -257,6 +360,48 @@ private fun PreviewPanel(player: ExoPlayer, hasVideo: Boolean, isPlaying: Boolea
                     Text("Import one or more videos to begin", color = MutedText, fontSize = 12.sp)
                 }
             }
+            val previewWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+            val previewHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
+            layers.forEach { layer ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset(
+                            x = ((layer.normalizedX - 0.5f) * maxWidth.value).dp,
+                            y = ((layer.normalizedY - 0.5f) * maxHeight.value).dp
+                        )
+                        .then(
+                            if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp))
+                            else Modifier
+                        )
+                        .pointerInput(layer.id, previewWidthPx, previewHeightPx) {
+                            detectDragGestures(
+                                onDragStart = { onSelectLayer(layer.id) },
+                                onDrag = { change, drag ->
+                                    change.consume()
+                                    onTransformLayer(
+                                        layer,
+                                        (layer.normalizedX + drag.x / previewWidthPx).coerceIn(0f, 1f),
+                                        (layer.normalizedY + drag.y / previewHeightPx).coerceIn(0f, 1f)
+                                    )
+                                }
+                            )
+                        }
+                ) {
+                    if (layer.type == OverlayType.TEXT) {
+                        Text(
+                            text = layer.text,
+                            color = Color(layer.colorArgb),
+                            fontSize = (layer.fontSizeSp * layer.scale).sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.graphicsLayer(rotationZ = layer.rotationDegrees)
+                                .padding(horizontal = 5.dp, vertical = 3.dp)
+                        )
+                    } else {
+                        OverlayImage(layer)
+                    }
+                }
+            }
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -273,6 +418,31 @@ private fun PreviewPanel(player: ExoPlayer, hasVideo: Boolean, isPlaying: Boolea
                 Text("+ 5s", color = MutedText, fontSize = 12.sp)
             }
         }
+    }
+}
+
+@Composable
+private fun OverlayImage(layer: OverlayLayer) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(initialValue = null, layer.imageUri) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                layer.imageUri?.let { uri ->
+                    context.contentResolver.openInputStream(Uri.parse(uri))?.use(BitmapFactory::decodeStream)
+                }
+            }.getOrNull()
+        }
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap!!.asImageBitmap(),
+            contentDescription = "Overlay image",
+            modifier = Modifier.size(width = 112.dp * layer.scale, height = 112.dp * layer.scale)
+                .graphicsLayer(rotationZ = layer.rotationDegrees),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit
+        )
+    } else {
+        Text("Image", color = Color.White, fontSize = 12.sp)
     }
 }
 
@@ -486,6 +656,105 @@ private fun TimelineClipCard(
                         }
                     }
             )
+        }
+    }
+}
+
+@Composable
+private fun OverlayTimelinePanel(
+    layers: List<OverlayLayer>,
+    durationMs: Long,
+    zoom: Float,
+    selectedLayerId: String?,
+    onSelect: (String) -> Unit,
+    onMove: (String, Long) -> Unit,
+    onTrim: (String, Long, Long) -> Unit
+) {
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val contentWidth = (durationMs / 1000f * zoom).coerceAtLeast(320f).dp
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            .clip(RoundedCornerShape(12.dp)).background(Panel).padding(8.dp)
+    ) {
+        Text("OVERLAY LAYERS", color = MutedText, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.horizontalScroll(scroll).width(contentWidth).height(58.dp)) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (layers.isEmpty()) {
+                    Text("Add text or image overlays", color = MutedText, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterStart))
+                }
+                layers.forEach { layer ->
+                    val left = (layer.startTimelineMs / 1000f * zoom).dp
+                    val width = (layer.durationMs / 1000f * zoom).coerceAtLeast(34f).dp
+                    Box(
+                        modifier = Modifier.offset(x = left, y = 7.dp).width(width).height(42.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (selectedLayerId == layer.id) Accent else Color(0xFF58634A))
+                            .border(if (selectedLayerId == layer.id) 2.dp else 0.dp, if (selectedLayerId == layer.id) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
+                            .pointerInput(layer.id, zoom) {
+                                detectDragGestures(
+                                    onDragStart = { onSelect(layer.id) },
+                                    onDragEnd = { },
+                                    onDrag = { change, drag ->
+                                        change.consume()
+                                        val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
+                                        onMove(layer.id, layer.startTimelineMs + deltaMs)
+                                    }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = (if (layer.type == OverlayType.TEXT) "T " else "▧ ") + layer.name,
+                            color = if (selectedLayerId == layer.id) Color.Black else Color.White,
+                            fontSize = 9.sp,
+                            maxLines = 2,
+                            modifier = Modifier.padding(horizontal = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectedOverlayControls(
+    layer: OverlayLayer?,
+    onTextChange: (OverlayLayer, String) -> Unit,
+    onSplit: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+    canSplit: Boolean
+) {
+    if (layer == null) return
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            .clip(RoundedCornerShape(12.dp)).background(Panel).padding(10.dp)
+    ) {
+        if (layer.type == OverlayType.TEXT) {
+            var draft by remember(layer.id, layer.text) { mutableStateOf(layer.text) }
+            OutlinedTextField(
+                value = draft,
+                onValueChange = {
+                    draft = it
+                    onTextChange(layer, it)
+                },
+                label = { Text("Overlay text") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            Text("Image overlay", color = Color.White, fontSize = 12.sp)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TextButton(onClick = onSplit, enabled = canSplit) { Text("Split") }
+            TextButton(onClick = onDuplicate) { Text("Duplicate") }
+            TextButton(onClick = onDelete) { Text("Delete", color = Color(0xFFFF8A80)) }
         }
     }
 }
