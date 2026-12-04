@@ -116,6 +116,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     var textDraft by remember { mutableStateOf("Text") }
     var editingLayerId by remember { mutableStateOf<String?>(null) }
     var replacingImageLayerId by remember { mutableStateOf<String?>(null) }
+    var showProjectManager by remember { mutableStateOf(false) }
+    val savedProjects by viewModel.savedProjects.collectAsState()
     val timelineScroll = rememberScrollState()
     val thumbnailCache = remember(context) { ThumbnailCache(context) }
 
@@ -197,7 +199,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)
         ) {
-            TopBar(project.name, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo)
+            TopBar(project.name, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo, onProjects = { showProjectManager = true })
             Text(
                 text = saveStatus,
                 color = MutedText,
@@ -353,6 +355,17 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             Spacer(Modifier.height(28.dp))
         }
     }
+    if (showProjectManager) {
+        ProjectManagerDialog(
+            projects = savedProjects,
+            activeProjectId = project.id,
+            onDismiss = { showProjectManager = false },
+            onCreate = { name -> viewModel.createProject(name); showProjectManager = false },
+            onOpen = { id -> viewModel.openProject(id); showProjectManager = false },
+            onRename = viewModel::renameProject,
+            onDelete = viewModel::deleteProject
+        )
+    }
     if (showTextDialog) {
         AlertDialog(
             onDismissRequest = { showTextDialog = false; editingLayerId = null },
@@ -385,12 +398,123 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
 }
 
 @Composable
+private fun ProjectManagerDialog(
+    projects: List<EditorProject>,
+    activeProjectId: String,
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit,
+    onOpen: (String) -> Unit,
+    onRename: (String, String) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    var newName by remember { mutableStateOf("") }
+    var renameTarget by remember { mutableStateOf<EditorProject?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<EditorProject?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Your projects") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it.take(48) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("New project name") }
+                    )
+                    TextButton(onClick = {
+                        onCreate(newName.ifBlank { "Untitled project" })
+                        newName = ""
+                    }) { Text("Create") }
+                }
+                Spacer(Modifier.height(10.dp))
+                if (projects.isEmpty()) {
+                    Text("No saved projects yet.", color = MutedText)
+                } else {
+                    Column(modifier = Modifier.height(280.dp).verticalScroll(rememberScrollState())) {
+                        projects.forEach { item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${item.clips.size} clips • ${formatTime(item.durationMs)}",
+                                        color = MutedText,
+                                        fontSize = 11.sp
+                                    )
+                                    if (item.id == activeProjectId) {
+                                        Text("CURRENT PROJECT", color = Accent, fontSize = 9.sp)
+                                    }
+                                }
+                                TextButton(onClick = { onOpen(item.id) }, enabled = item.id != activeProjectId) {
+                                    Text("Open")
+                                }
+                                TextButton(onClick = {
+                                    renameTarget = item
+                                    renameDraft = item.name
+                                }) { Text("Rename") }
+                                TextButton(onClick = { deleteTarget = item }) { Text("Delete", color = Color(0xFFFF8A80)) }
+                            }
+                            androidx.compose.material3.HorizontalDivider(color = PanelSoft)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename project") },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it.take(48) },
+                    singleLine = true,
+                    label = { Text("Project name") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRename(target.id, renameDraft)
+                    renameTarget = null
+                }, enabled = renameDraft.isNotBlank()) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } }
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete project?") },
+            text = { Text("'${target.name}' and its edit timeline will be deleted from this device.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete(target.id)
+                    deleteTarget = null
+                }) { Text("Delete", color = Color(0xFFFF8A80)) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
 private fun TopBar(
     projectName: String,
     canUndo: Boolean,
     canRedo: Boolean,
     onUndo: () -> Unit,
-    onRedo: () -> Unit
+    onRedo: () -> Unit,
+    onProjects: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp),
@@ -400,6 +524,7 @@ private fun TopBar(
             Text("ARYA", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
             Text(projectName, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
+        TextButton(onClick = onProjects) { Text("Projects", color = Accent, fontSize = 12.sp) }
         IconButton(onClick = onUndo, enabled = canUndo) {
             Text("↶", color = if (canUndo) Color.White else MutedText, fontSize = 25.sp)
         }
