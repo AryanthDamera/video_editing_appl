@@ -8,7 +8,7 @@ sealed interface EditorAction {
     data class MoveClip(val fromIndex: Int, val toIndex: Int) : EditorAction
     data class TrimClip(val clipId: String, val trimStartMs: Long, val trimEndMs: Long) : EditorAction
     data class SetClipAudio(val clipId: String, val muted: Boolean, val volume: Float) : EditorAction
-    data object SplitAtPlayhead : EditorAction
+    data class SplitAtPlayhead(val newClipId: String) : EditorAction
     data object DeleteSelectedClip : EditorAction
     data class DuplicateSelectedClip(val newClipId: String) : EditorAction
 }
@@ -59,14 +59,14 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
             }
             next = project.withMainTrack(track.copy(clips = updated))
         }
-        EditorAction.SplitAtPlayhead -> {
+        is EditorAction.SplitAtPlayhead -> {
             val position = timelineToSourceTimeMs(track.clips, project.playheadMs)
             if (position != null && position.localTimeMs in 1 until position.clip.durationMs) {
                 val original = position.clip
                 val splitSourceTime = position.sourceTimeMs
                 val left = original.copy(trimEndMs = splitSourceTime)
                 val right = original.copy(
-                    id = java.util.UUID.randomUUID().toString(),
+                    id = action.newClipId,
                     trimStartMs = splitSourceTime
                 )
                 val updated = track.clips.toMutableList()
