@@ -11,6 +11,7 @@ import com.arya.videoeditor.data.ObjectTrackingEngine
 import com.arya.videoeditor.data.timelineToSourceTimeMs
 import com.arya.videoeditor.data.VideoClip
 import com.arya.videoeditor.data.reduceProject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +29,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val historyLimit = 50
     private val _isTracking = MutableStateFlow(false)
     val isTracking: StateFlow<Boolean> = _isTracking.asStateFlow()
+    private val _trackingError = MutableStateFlow<String?>(null)
+    val trackingError: StateFlow<String?> = _trackingError.asStateFlow()
+
+    fun clearTrackingError() { _trackingError.value = null }
 
     fun dispatch(action: EditorAction, recordHistory: Boolean = true) {
         val current = _project.value
@@ -117,6 +122,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             _isTracking.value = true
+            _trackingError.value = null
             try {
                 val samples = ObjectTrackingEngine.track(
                     context = getApplication<Application>(),
@@ -128,7 +134,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 if (samples.isNotEmpty()) {
                     dispatch(EditorAction.SetLayerTrackingSamples(layer.id, clip.id, samples))
+                } else {
+                    _trackingError.value = "No tracking frames could be read from this clip."
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _trackingError.value = error.message?.takeIf { it.isNotBlank() }
+                    ?: "Tracking failed. Check that the video is still accessible."
             } finally {
                 _isTracking.value = false
             }
