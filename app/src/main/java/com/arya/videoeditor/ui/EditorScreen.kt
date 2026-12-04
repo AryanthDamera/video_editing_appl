@@ -737,10 +737,6 @@ private fun PreviewPanel(
                     val latestSelectedLayerId by rememberUpdatedState(selectedLayerId)
                     val latestOnSelect by rememberUpdatedState(onSelectLayer)
                     val latestOnTransform by rememberUpdatedState(onTransformLayer)
-                    val renderX = if (selectedLayerId == layer.id && gesturePreviewActive) gesturePreviewX else previewX
-                    val renderY = if (selectedLayerId == layer.id && gesturePreviewActive) gesturePreviewY else previewY
-                    val renderScale = if (selectedLayerId == layer.id && gesturePreviewActive) gesturePreviewScale else previewScale
-                    val renderRotation = if (selectedLayerId == layer.id && gesturePreviewActive) gesturePreviewRotation else previewRotation
                     LaunchedEffect(layer.normalizedX, layer.normalizedY, layer.scale, layer.rotationDegrees) {
                         previewX = layer.normalizedX
                         previewY = layer.normalizedY
