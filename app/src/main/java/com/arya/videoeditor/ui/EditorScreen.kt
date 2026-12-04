@@ -362,7 +362,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                         onTrimLayer = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) },
                         onSeek = { time ->
                             viewModel.updatePlayheadFromPlayer(time)
-                            seekPlayerToTimeline(player, project, time)
+                            seekPlayerToTimeline(player, playbackSegments, time)
                         }
                     )
                 }
