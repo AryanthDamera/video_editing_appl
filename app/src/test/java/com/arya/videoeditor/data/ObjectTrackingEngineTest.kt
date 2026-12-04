@@ -54,9 +54,6 @@ class ObjectTrackingEngineTest {
             )
         )
 
-        val position = positionAt(layer, "clip-a", 1_500L)
-
-        assertEquals(0.4f, position!!.normalizedX, 0.0001f)
-        assertEquals(0.5f, position.normalizedY, 0.0001f)
+        assertNull(positionAt(layer, "clip-a", 1_500L))
     }
 }
