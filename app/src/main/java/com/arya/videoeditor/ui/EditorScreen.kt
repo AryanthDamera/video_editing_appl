@@ -1105,7 +1105,7 @@ private fun TimelinePanel(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
-                                    Modifier.align(Alignment.CenterStart).width(minOf(48.dp, width / 2f)).height(32.dp)
+                                    Modifier.align(Alignment.CenterStart).width(minOf(18.dp, width / 2f)).height(32.dp)
                                         .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs) {
                                             var pendingStart = layer.startTimelineMs
                                             var totalDragPx = 0f
@@ -1130,7 +1130,7 @@ private fun TimelinePanel(
                                     Box(Modifier.width(7.dp).height(32.dp).background(Accent.copy(alpha = 0.95f)))
                                 }
                                 Box(
-                                    Modifier.align(Alignment.CenterEnd).width(minOf(48.dp, width / 2f)).height(32.dp)
+                                    Modifier.align(Alignment.CenterEnd).width(minOf(18.dp, width / 2f)).height(32.dp)
                                         .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs, project.durationMs) {
                                             var pendingEnd = layer.endTimelineMs
                                             var totalDragPx = 0f
