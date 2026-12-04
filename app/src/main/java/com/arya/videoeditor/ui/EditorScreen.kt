@@ -1,0 +1,544 @@
+package com.arya.videoeditor.ui
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.arya.videoeditor.data.EditorAction
+import com.arya.videoeditor.data.EditorProject
+import com.arya.videoeditor.data.ThumbnailCache
+import com.arya.videoeditor.data.VideoClip
+import com.arya.videoeditor.data.timelineStartForClip
+import com.arya.videoeditor.data.timelineToSourceTimeMs
+import kotlinx.coroutines.delay
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val EditorBackground = Color(0xFF10110F)
+private val Panel = Color(0xFF1B1D19)
+private val PanelSoft = Color(0xFF252821)
+private val Accent = Color(0xFFB8F36B)
+private val MutedText = Color(0xFFAEB3A7)
+
+@Composable
+fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
+    val project by viewModel.project.collectAsState()
+    val context = LocalContext.current
+    val player = remember(context) { ExoPlayer.Builder(context).build() }
+    var playing by remember { mutableStateOf(false) }
+    var zoom by remember { mutableFloatStateOf(project.zoom) }
+    val thumbnailCache = remember(context) { ThumbnailCache(context) }
+
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris -> viewModel.importVideos(uris) }
+
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+
+    LaunchedEffect(project.clips.map { it.id to it.trimStartMs to it.trimEndMs }) {
+        if (project.clips.isNotEmpty()) {
+            val wasPlaying = player.isPlaying
+            val items = project.clips.map { clip ->
+                MediaItem.Builder()
+                    .setUri(Uri.parse(clip.sourceUri))
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(clip.trimStartMs)
+                            .setEndPositionMs(clip.trimEndMs)
+                            .build()
+                    )
+                    .build()
+            }
+            player.setMediaItems(items)
+            player.prepare()
+            val position = timelineToSourceTimeMs(project.clips, project.playheadMs)
+            if (position != null) player.seekTo(position.clipIndex, position.localTimeMs)
+            if (wasPlaying) player.play()
+        } else {
+            player.clearMediaItems()
+            playing = false
+        }
+    }
+
+    LaunchedEffect(player) {
+        while (true) {
+            playing = player.isPlaying
+            if (player.mediaItemCount > 0 && player.currentMediaItemIndex in project.clips.indices) {
+                val index = player.currentMediaItemIndex
+                val timelineMs = timelineStartForClip(project.clips, index) + player.currentPosition
+                viewModel.updatePlayheadFromPlayer(timelineMs)
+            }
+            delay(120L)
+        }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = EditorBackground) {
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)
+        ) {
+            TopBar(project.name, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo)
+            PreviewPanel(
+                player = player,
+                hasVideo = project.clips.isNotEmpty(),
+                isPlaying = playing,
+                onTogglePlay = { if (player.isPlaying) player.pause() else player.play() }
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("TIMELINE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                Text(formatTime(project.playheadMs) + " / " + formatTime(project.durationMs), color = MutedText, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            TimelinePanel(
+                project = project,
+                thumbnailCache = thumbnailCache,
+                zoom = zoom,
+                onZoomChange = {
+                    zoom = it.coerceIn(20f, 160f)
+                    viewModel.dispatch(EditorAction.SetZoom(zoom), recordHistory = false)
+                },
+                onSelect = { viewModel.dispatch(EditorAction.SelectClip(it), recordHistory = false) },
+                onMove = { from, to ->
+                    val safeTarget = to.coerceIn(0, (project.clips.size - 1).coerceAtLeast(0))
+                    viewModel.dispatch(EditorAction.MoveClip(from, safeTarget))
+                },
+                onTrim = { clip, start, end -> viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end)) },
+                onSeek = { time ->
+                    viewModel.updatePlayheadFromPlayer(time)
+                    seekPlayerToTimeline(player, project, time)
+                }
+            )
+            Spacer(Modifier.height(12.dp))
+            ClipActions(
+                hasSelection = project.clips.any { it.id == project.selectedClipId },
+                canSplit = timelineToSourceTimeMs(project.clips, project.playheadMs)?.let {
+                    it.localTimeMs in 1 until it.clip.durationMs && it.clip.id == project.selectedClipId
+                } == true,
+                onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead) },
+                onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedClip) },
+                onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString())) }
+            )
+            SelectedClipAudio(
+                clip = project.clips.firstOrNull { it.id == project.selectedClipId },
+                onChange = { clip, muted, volume ->
+                    viewModel.dispatch(EditorAction.SetClipAudio(clip.id, muted, volume))
+                }
+            )
+            Spacer(Modifier.height(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun TopBar(
+    projectName: String,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("ARYA", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+            Text(projectName, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        IconButton(onClick = onUndo, enabled = canUndo) {
+            Text("↶", color = if (canUndo) Color.White else MutedText, fontSize = 25.sp)
+        }
+        IconButton(onClick = onRedo, enabled = canRedo) {
+            Text("↷", color = if (canRedo) Color.White else MutedText, fontSize = 25.sp)
+        }
+    }
+}
+
+@Composable
+private fun PreviewPanel(player: ExoPlayer, hasVideo: Boolean, isPlaying: Boolean, onTogglePlay: () -> Unit) {
+    Column {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(218.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            if (hasVideo) {
+                AndroidView(
+                    factory = { viewContext ->
+                        PlayerView(viewContext).apply {
+                            this.player = player
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        }
+                    },
+                    update = { it.player = player },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("▶", color = Accent, fontSize = 36.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Your next meme starts here", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Import one or more videos to begin", color = MutedText, fontSize = 12.sp)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.TextButton(onClick = { player.seekTo((player.currentPosition - 5_000L).coerceAtLeast(0L)) }) {
+                Text("− 5s", color = MutedText, fontSize = 12.sp)
+            }
+            IconButton(onClick = onTogglePlay, modifier = Modifier.size(48.dp)) {
+                Text(if (isPlaying) "Ⅱ" else "▶", color = Accent, fontSize = 23.sp)
+            }
+            androidx.compose.material3.TextButton(onClick = { player.seekTo(player.currentPosition + 5_000L) }) {
+                Text("+ 5s", color = MutedText, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelinePanel(
+    project: EditorProject,
+    thumbnailCache: ThumbnailCache,
+    zoom: Float,
+    onZoomChange: (Float) -> Unit,
+    onSelect: (String) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onTrim: (VideoClip, Long, Long) -> Unit,
+    onSeek: (Long) -> Unit
+) {
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    var viewportWidthPx by remember { mutableFloatStateOf(0f) }
+    val contentSeconds = (project.durationMs / 1000f).coerceAtLeast(5f)
+    val contentWidth = (contentSeconds * zoom).coerceAtLeast(320f).dp
+
+    LaunchedEffect(project.playheadMs, viewportWidthPx, zoom) {
+        if (viewportWidthPx > 0f && project.durationMs > 0L) {
+            val target = (project.playheadMs / 1000f * zoom * density.density - viewportWidthPx / 2f)
+                .roundToInt().coerceIn(0, scroll.maxValue)
+            scroll.scrollTo(target)
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth().height(144.dp).clip(RoundedCornerShape(14.dp)).background(Panel)
+            .pointerInput(zoom) {
+                detectTransformGestures { _, _, zoomChange, _ -> onZoomChange(zoom * zoomChange) }
+            }
+    ) {
+        viewportWidthPx = with(density) { maxWidth.toPx() }
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier.horizontalScroll(scroll).width(contentWidth).fillMaxSize()
+            ) {
+                TimelineRuler(durationMs = project.durationMs, width = contentWidth, zoom = zoom)
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(88.dp).pointerInput(project.durationMs, zoom, scroll.value) {
+                        detectTapGestures { point ->
+                            val pxPerSecond = zoom * density.density
+                            val time = ((scroll.value + point.x) / pxPerSecond * 1000f).toLong()
+                            onSeek(time.coerceIn(0L, project.durationMs))
+                        }
+                    },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    project.clips.forEachIndexed { index, clip ->
+                        val clipWidth = (clip.durationMs / 1000f * zoom).coerceAtLeast(42f).dp
+                        TimelineClipCard(
+                            clip = clip,
+                            index = index,
+                            width = clipWidth,
+                            selected = clip.id == project.selectedClipId,
+                            thumbnailCache = thumbnailCache,
+                            onSelect = { onSelect(clip.id) },
+                            onMove = onMove,
+                            onTrim = onTrim
+                        )
+                    }
+                    if (project.clips.isEmpty()) {
+                        Text("Import videos to build your timeline", color = MutedText, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier.align(Alignment.TopCenter).width(2.dp).fillMaxSize().background(Accent.copy(alpha = 0.92f))
+            )
+            Box(
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 1.dp).size(width = 10.dp, height = 8.dp)
+                    .background(Accent, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
+            )
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("PINCH TO ZOOM", color = MutedText, fontSize = 9.sp, letterSpacing = 1.sp)
+        Spacer(Modifier.width(10.dp))
+        Text("−", color = Color.White, fontSize = 17.sp)
+        Slider(value = zoom, onValueChange = onZoomChange, valueRange = 20f..160f, modifier = Modifier.width(112.dp))
+        Text("+", color = Color.White, fontSize = 17.sp)
+    }
+}
+
+@Composable
+private fun TimelineRuler(durationMs: Long, width: androidx.compose.ui.unit.Dp, zoom: Float) {
+    Box(modifier = Modifier.width(width).height(32.dp)) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val pxPerSecond = zoom * density
+            val seconds = (durationMs / 1000L).toInt().coerceAtLeast(5)
+            for (second in 0..seconds) {
+                val x = second * pxPerSecond
+                drawLine(
+                    color = if (second % 5 == 0) Color(0xFF7D8574) else Color(0xFF42473E),
+                    start = androidx.compose.ui.geometry.Offset(x, if (second % 5 == 0) 8.dp.toPx() else 17.dp.toPx()),
+                    end = androidx.compose.ui.geometry.Offset(x, 27.dp.toPx()),
+                    strokeWidth = if (second % 5 == 0) 1.5.dp.toPx() else 1.dp.toPx()
+                )
+            }
+        }
+        val labels = (0..(durationMs / 5000L).toInt().coerceAtLeast(1)).map { it * 5 }
+        labels.forEach { second ->
+            Text(
+                text = "%02d:%02d".format(second / 60, second % 60),
+                color = MutedText,
+                fontSize = 9.sp,
+                modifier = Modifier.offset(x = (second * zoom).dp + 4.dp, y = 0.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TimelineClipCard(
+    clip: VideoClip,
+    index: Int,
+    width: androidx.compose.ui.unit.Dp,
+    selected: Boolean,
+    thumbnailCache: ThumbnailCache,
+    onSelect: () -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onTrim: (VideoClip, Long, Long) -> Unit
+) {
+    val thumbnail by produceState<Bitmap?>(initialValue = null, clip.sourceUri) {
+        value = thumbnailCache.get(clip.sourceUri)
+    }
+    val density = LocalDensity.current
+    val widthPx = with(density) { width.toPx() }
+    var dragDistance by remember(clip.id) { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = Modifier.width(width).height(78.dp).padding(horizontal = 1.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .border(if (selected) 2.dp else 1.dp, if (selected) Accent else Color(0xFF41463B), RoundedCornerShape(8.dp))
+            .background(PanelSoft)
+            .pointerInput(clip.id) { detectTapGestures(onTap = { onSelect() }) }
+            .pointerInput(clip.id, index, widthPx) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { dragDistance = 0f; onSelect() },
+                    onDragEnd = { dragDistance = 0f },
+                    onDragCancel = { dragDistance = 0f },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        dragDistance += amount.x
+                        if (abs(dragDistance) > widthPx * 0.55f) {
+                            val target = index + if (dragDistance > 0) 1 else -1
+                            onMove(index, target)
+                            dragDistance = 0f
+                        }
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        if (thumbnail != null) {
+            Image(
+                bitmap = thumbnail!!.asImageBitmap(),
+                contentDescription = "Video thumbnail",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+            )
+        } else {
+            Box(Modifier.fillMaxSize().background(Color(0xFF34392F)))
+        }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f)))
+        Text(
+            text = clip.displayName,
+            color = Color.White,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 6.dp, end = 6.dp, bottom = 5.dp)
+        )
+        if (selected) {
+            Box(
+                modifier = Modifier.align(Alignment.CenterStart).width(8.dp).height(34.dp)
+                    .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(Accent)
+                    .pointerInput(clip.id, clip.trimStartMs) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            val delta = (drag.x / widthPx * clip.durationMs).toLong()
+                            val newStart = (clip.trimStartMs + delta).coerceIn(0L, clip.trimEndMs - 500L)
+                            onTrim(clip, newStart, clip.trimEndMs)
+                        }
+                    }
+            )
+            Box(
+                modifier = Modifier.align(Alignment.CenterEnd).width(8.dp).height(34.dp)
+                    .clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp)).background(Accent)
+                    .pointerInput(clip.id, clip.trimEndMs) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            val delta = (drag.x / widthPx * clip.durationMs).toLong()
+                            val newEnd = (clip.trimEndMs + delta).coerceIn(clip.trimStartMs + 500L, clip.sourceDurationMs)
+                            onTrim(clip, clip.trimStartMs, newEnd)
+                        }
+                    }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClipActions(
+    hasSelection: Boolean,
+    canSplit: Boolean,
+    onAdd: () -> Unit,
+    onSplit: () -> Unit,
+    onDelete: () -> Unit,
+    onDuplicate: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ActionButton("＋", "Add", true, onAdd)
+        ActionButton("✂", "Split", canSplit, onSplit)
+        ActionButton("▣", "Copy", hasSelection, onDuplicate)
+        ActionButton("⌫", "Delete", hasSelection, onDelete)
+    }
+}
+
+@Composable
+private fun ActionButton(symbol: String, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(42.dp)) {
+            Text(symbol, color = if (enabled) Accent else MutedText.copy(alpha = 0.35f), fontSize = 21.sp)
+        }
+        Text(label, color = if (enabled) Color.White else MutedText.copy(alpha = 0.4f), fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun SelectedClipAudio(clip: VideoClip?, onChange: (VideoClip, Boolean, Float) -> Unit) {
+    if (clip == null) return
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(14.dp)).background(Panel).padding(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("CLIP AUDIO", color = MutedText, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+            Button(
+                onClick = { onChange(clip, !clip.isMuted, clip.volume) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (clip.isMuted) Accent else PanelSoft,
+                    contentColor = if (clip.isMuted) Color.Black else Color.White
+                )
+            ) {
+                Text(if (clip.isMuted) "Muted" else "Sound on", fontSize = 11.sp)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Volume", color = Color.White, fontSize = 12.sp)
+            Slider(
+                value = clip.volume,
+                onValueChange = { onChange(clip, clip.isMuted, it) },
+                modifier = Modifier.weight(1f).padding(start = 10.dp)
+            )
+            Text("${(clip.volume * 100).roundToInt()}%", color = MutedText, fontSize = 11.sp)
+        }
+    }
+}
+
+private fun seekPlayerToTimeline(player: ExoPlayer, project: EditorProject, timeMs: Long) {
+    val position = timelineToSourceTimeMs(project.clips, timeMs) ?: return
+    player.seekTo(position.clipIndex, position.localTimeMs)
+}
+
+private fun formatTime(milliseconds: Long): String {
+    val seconds = (milliseconds.coerceAtLeast(0L) / 1000L).toInt()
+    return "%02d:%02d".format(seconds / 60, seconds % 60)
+}
