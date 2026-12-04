@@ -704,8 +704,8 @@ private fun PreviewPanel(
                                                     val previousAngle = atan2(previousDy, previousDx)
                                                     val currentAngle = atan2(currentDy, currentDx)
                                                     var angle = currentAngle - previousAngle
-                                                    while (angle > Math.PI) angle -= (2.0 * Math.PI).toFloat()
-                                                    while (angle < -Math.PI) angle += (2.0 * Math.PI).toFloat()
+                                                    while (angle > Math.PI.toFloat()) angle -= (2f * Math.PI.toFloat())
+                                                    while (angle < -Math.PI.toFloat()) angle += (2f * Math.PI.toFloat())
                                                     rotationDelta = Math.toDegrees(angle.toDouble()).toFloat()
                                                 }
                                             }
