@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.ToInt16PcmAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
@@ -191,9 +193,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             .build()
                     )
                     .build()
-                val itemBuilder = EditedMediaItem.Builder(mediaItem).setRemoveAudio(clip.isMuted)
-                if (!clip.isMuted) {
-                    itemBuilder.setEffects(Effects(listOf(ToInt16PcmAudioProcessor()), emptyList()))
+                val removeAudio = clip.isMuted || clip.volume <= 0f
+                val itemBuilder = EditedMediaItem.Builder(mediaItem).setRemoveAudio(removeAudio)
+                if (!removeAudio) {
+                    val channelMixer = ChannelMixingAudioProcessor()
+                    for (inputChannels in 1..6) {
+                        channelMixer.putChannelMixingMatrix(
+                            ChannelMixingMatrix.createForConstantPower(inputChannels, 2).scaleBy(clip.volume)
+                        )
+                    }
+                    itemBuilder.setEffects(
+                        Effects(listOf(ToInt16PcmAudioProcessor(), channelMixer), emptyList())
+                    )
                 }
                 itemBuilder.build()
             }
