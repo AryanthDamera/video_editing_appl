@@ -911,6 +911,7 @@ private fun TimelineClipCard(
     }
     val density = LocalDensity.current
     val widthPx = with(density) { width.toPx() }
+    val latestOnTrim by rememberUpdatedState(onTrim)
     var dragDistance by remember(clip.id) { mutableFloatStateOf(0f) }
 
     Box(
@@ -954,33 +955,69 @@ private fun TimelineClipCard(
             fontSize = 9.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 6.dp, end = 6.dp, bottom = 5.dp)
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 8.dp, end = 8.dp, bottom = 6.dp)
         )
         if (selected) {
             Box(
-                modifier = Modifier.align(Alignment.CenterStart).width(8.dp).height(34.dp)
-                    .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(Accent)
-                    .pointerInput(clip.id, clip.trimStartMs) {
-                        detectDragGestures { change, drag ->
-                            change.consume()
-                            val delta = (drag.x / widthPx * clip.durationMs).toLong()
-                            val newStart = (clip.trimStartMs + delta).coerceIn(0L, clip.trimEndMs - 1L)
-                            onTrim(clip, newStart, clip.trimEndMs)
-                        }
-                    }
-            )
+                modifier = Modifier.align(Alignment.CenterStart).width(48.dp).height(78.dp)
+                    .pointerInput(clip.id, clip.trimStartMs, clip.trimEndMs, widthPx) {
+                        var pendingStart = clip.trimStartMs
+                        var totalDragPx = 0f
+                        detectDragGestures(
+                            onDragStart = { onSelect() },
+                            onDragEnd = {
+                                if (pendingStart != clip.trimStartMs) {
+                                    latestOnTrim(clip, pendingStart, clip.trimEndMs)
+                                }
+                            },
+                            onDragCancel = { pendingStart = clip.trimStartMs },
+                            onDrag = { change, drag ->
+                                change.consume()
+                                totalDragPx += drag.x
+                                val deltaMs = (totalDragPx / widthPx * clip.durationMs).toLong()
+                                pendingStart = (clip.trimStartMs + deltaMs)
+                                    .coerceIn(clip.trimStartMs - clip.trimStartMs, clip.trimEndMs - 100L)
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(
+                    Modifier.padding(start = 1.dp).width(8.dp).height(38.dp)
+                        .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                        .background(Accent)
+                )
+            }
             Box(
-                modifier = Modifier.align(Alignment.CenterEnd).width(8.dp).height(34.dp)
-                    .clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp)).background(Accent)
-                    .pointerInput(clip.id, clip.trimEndMs) {
-                        detectDragGestures { change, drag ->
-                            change.consume()
-                            val delta = (drag.x / widthPx * clip.durationMs).toLong()
-                            val newEnd = (clip.trimEndMs + delta).coerceIn(clip.trimStartMs + 1L, clip.sourceDurationMs)
-                            onTrim(clip, clip.trimStartMs, newEnd)
-                        }
-                    }
-            )
+                modifier = Modifier.align(Alignment.CenterEnd).width(48.dp).height(78.dp)
+                    .pointerInput(clip.id, clip.trimStartMs, clip.trimEndMs, widthPx) {
+                        var pendingEnd = clip.trimEndMs
+                        var totalDragPx = 0f
+                        detectDragGestures(
+                            onDragStart = { onSelect() },
+                            onDragEnd = {
+                                if (pendingEnd != clip.trimEndMs) {
+                                    latestOnTrim(clip, clip.trimStartMs, pendingEnd)
+                                }
+                            },
+                            onDragCancel = { pendingEnd = clip.trimEndMs },
+                            onDrag = { change, drag ->
+                                change.consume()
+                                totalDragPx += drag.x
+                                val deltaMs = (totalDragPx / widthPx * clip.durationMs).toLong()
+                                pendingEnd = (clip.trimEndMs + deltaMs)
+                                    .coerceIn(clip.trimStartMs + 100L, clip.sourceDurationMs)
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Box(
+                    Modifier.padding(end = 1.dp).width(8.dp).height(38.dp)
+                        .clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp))
+                        .background(Accent)
+                )
+            }
         }
     }
 }
