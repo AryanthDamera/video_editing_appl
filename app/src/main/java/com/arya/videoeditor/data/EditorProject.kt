@@ -32,7 +32,26 @@ data class EditorProject(
         get() = mainVideoTrack.clips
 
     val layers: List<OverlayLayer>
-        get() = overlayTrack.layers
+        get() = tracks.filter { it.kind == TrackKind.OVERLAY }.flatMap { it.layers }
+
+    // Assign overlapping overlays to separate visual lanes, like a multitrack editor.
+    val overlayLanes: List<List<OverlayLayer>>
+        get() {
+            val lanes = mutableListOf<MutableList<OverlayLayer>>()
+            val laneEndTimes = mutableListOf<Long>()
+            layers.sortedWith(compareBy<OverlayLayer> { it.startTimelineMs }.thenBy { it.endTimelineMs })
+                .forEach { layer ->
+                    val laneIndex = laneEndTimes.indexOfFirst { it <= layer.startTimelineMs }
+                    if (laneIndex < 0) {
+                        lanes += mutableListOf(layer)
+                        laneEndTimes += layer.endTimelineMs
+                    } else {
+                        lanes[laneIndex] += layer
+                        laneEndTimes[laneIndex] = layer.endTimelineMs
+                    }
+                }
+            return lanes.map { it.toList() }
+        }
 
     val durationMs: Long
         get() = clips.sumOf { it.durationMs }
