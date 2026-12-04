@@ -131,8 +131,9 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val canSplitActiveItem = when {
         selectedLayer != null -> project.playheadMs > selectedLayer.startTimelineMs &&
             project.playheadMs < selectedLayer.endTimelineMs
-        activeVideoClip != null -> playheadVideoPosition?.clip?.id == activeVideoClip.id &&
-            playheadVideoPosition.localTimeMs in 1 until playheadVideoPosition.clip.durationMs
+        activeVideoClip != null && playheadVideoPosition != null ->
+            playheadVideoPosition.clip.id == activeVideoClip.id &&
+                playheadVideoPosition.localTimeMs in 1 until playheadVideoPosition.clip.durationMs
         else -> false
     }
 
