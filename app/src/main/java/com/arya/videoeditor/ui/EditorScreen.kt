@@ -614,6 +614,13 @@ private fun PreviewPanel(
     onSeekRelative: (Long) -> Unit
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
+        // Keep gesture preview state local to the preview; don't dispatch project/history
+        // updates on every pointer event.
+        var gesturePreviewActive by remember(selectedLayerId) { mutableStateOf(false) }
+        var gesturePreviewX by remember(selectedLayerId) { mutableFloatStateOf(0.5f) }
+        var gesturePreviewY by remember(selectedLayerId) { mutableFloatStateOf(0.5f) }
+        var gesturePreviewScale by remember(selectedLayerId) { mutableFloatStateOf(1f) }
+        var gesturePreviewRotation by remember(selectedLayerId) { mutableFloatStateOf(0f) }
         BoxWithConstraints(
             modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.Black)
                 .pointerInput(selectedLayerId, layers) {
@@ -629,6 +636,11 @@ private fun PreviewPanel(
                             var y = target.normalizedY
                             var scale = target.scale
                             var rotation = target.rotationDegrees
+                            gesturePreviewX = x
+                            gesturePreviewY = y
+                            gesturePreviewScale = scale
+                            gesturePreviewRotation = rotation
+                            gesturePreviewActive = true
                             var changed = false
                             var pressed: Boolean
                             do {
@@ -668,12 +680,19 @@ private fun PreviewPanel(
                                         y = (y + dy / size.height).coerceIn(0f, 1f)
                                         scale = (scale * zoomFactor).coerceIn(0.05f, 10f)
                                         rotation = (rotation + angleDelta).coerceIn(-180f, 180f)
+                                        // Render every gesture frame immediately. Project state and
+                                        // undo history are committed only once when the gesture ends.
+                                        gesturePreviewX = x
+                                        gesturePreviewY = y
+                                        gesturePreviewScale = scale
+                                        gesturePreviewRotation = rotation
                                         changed = true
                                         pointers.forEach { it.consume() }
                                     }
                                 }
                             } while (pressed)
                             if (changed) onTransformLayer(target, x, y, scale, rotation)
+                            gesturePreviewActive = false
                         }
                     }
                 },
@@ -712,6 +731,10 @@ private fun PreviewPanel(
                     val latestSelectedLayerId by rememberUpdatedState(selectedLayerId)
                     val latestOnSelect by rememberUpdatedState(onSelectLayer)
                     val latestOnTransform by rememberUpdatedState(onTransformLayer)
+                    val renderX = if (selectedLayerId == layer.id && gesturePreviewActive) gesturePreviewX else previewX
+                    val renderY = if (selectedLayerId == layer.id && gesturePreviewActive) gesturePreviewY else previewY
+                    val renderScale = if (selectedLayerId == layer.id && gesturePreviewActive) gesturePreviewScale else previewScale
+                    val renderRotation = if (selectedLayerId == layer.id && gesturePreviewActive) gesturePreviewRotation else previewRotation
                     LaunchedEffect(layer.normalizedX, layer.normalizedY, layer.scale, layer.rotationDegrees) {
                         previewX = layer.normalizedX
                         previewY = layer.normalizedY
@@ -722,10 +745,10 @@ private fun PreviewPanel(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .offset(
-                                x = ((previewX - 0.5f) * maxWidth.value).dp,
-                                y = ((previewY - 0.5f) * maxHeight.value).dp
+                                x = ((renderX - 0.5f) * maxWidth.value).dp,
+                                y = ((renderY - 0.5f) * maxHeight.value).dp
                             )
-                            .graphicsLayer(scaleX = if (layer.type == OverlayType.TEXT) 1f else previewScale, scaleY = if (layer.type == OverlayType.TEXT) 1f else previewScale, rotationZ = previewRotation)
+                            .graphicsLayer(scaleX = if (layer.type == OverlayType.TEXT) 1f else renderScale, scaleY = if (layer.type == OverlayType.TEXT) 1f else renderScale, rotationZ = renderRotation)
                             .then(if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp)) else Modifier)
                             .sizeIn(minWidth = 112.dp, minHeight = 112.dp)
                             .pointerInput(layer.id) {
@@ -808,7 +831,7 @@ private fun PreviewPanel(
                             Text(
                                 text = layer.text,
                                 color = Color(layer.colorArgb),
-                                fontSize = (layer.fontSizeSp * previewScale).sp,
+                                fontSize = (layer.fontSizeSp * renderScale).sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
                             )
