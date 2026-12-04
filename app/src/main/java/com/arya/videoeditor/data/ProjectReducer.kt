@@ -203,7 +203,7 @@ fun reduceProject(project: EditorProject, action: EditorAction): EditorProject {
                 if (layer.id == action.layerId) layer.copy(
                     normalizedX = action.normalizedX.coerceIn(0f, 1f),
                     normalizedY = action.normalizedY.coerceIn(0f, 1f),
-                    scale = action.scale.coerceIn(0.25f, 4f),
+                    scale = action.scale.coerceIn(0.05f, 10f),
                     rotationDegrees = action.rotationDegrees.coerceIn(-180f, 180f)
                 ) else layer
             }
