@@ -7,6 +7,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.arya.videoeditor.data.EditorAction
 import com.arya.videoeditor.data.EditorProject
+import com.arya.videoeditor.data.ObjectTrackingEngine
+import com.arya.videoeditor.data.timelineToSourceTimeMs
 import com.arya.videoeditor.data.VideoClip
 import com.arya.videoeditor.data.reduceProject
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +26,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val undoStack = ArrayDeque<EditorProject>()
     private val redoStack = ArrayDeque<EditorProject>()
     private val historyLimit = 50
+    private val _isTracking = MutableStateFlow(false)
+    val isTracking: StateFlow<Boolean> = _isTracking.asStateFlow()
 
     fun dispatch(action: EditorAction, recordHistory: Boolean = true) {
         val current = _project.value
@@ -99,6 +103,35 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             if (imported.isNotEmpty()) dispatch(EditorAction.ImportClips(imported))
+        }
+    }
+
+    fun trackSelectedLayer() {
+        if (_isTracking.value) return
+        val snapshot = _project.value
+        val layer = snapshot.layers.firstOrNull { it.id == snapshot.selectedLayerId } ?: return
+        val position = timelineToSourceTimeMs(snapshot.clips, snapshot.playheadMs) ?: return
+        val clip = position.clip
+        val startTime = position.sourceTimeMs.coerceAtLeast(clip.trimStartMs)
+        if (clip.trimEndMs <= startTime) return
+
+        viewModelScope.launch {
+            _isTracking.value = true
+            try {
+                val samples = ObjectTrackingEngine.track(
+                    context = getApplication<Application>(),
+                    sourceUri = clip.sourceUri,
+                    startSourceTimeMs = startTime,
+                    endSourceTimeMs = clip.trimEndMs,
+                    centerX = layer.normalizedX,
+                    centerY = layer.normalizedY
+                )
+                if (samples.isNotEmpty()) {
+                    dispatch(EditorAction.SetLayerTrackingSamples(layer.id, clip.id, samples))
+                }
+            } finally {
+                _isTracking.value = false
+            }
         }
     }
 
