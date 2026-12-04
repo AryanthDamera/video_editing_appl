@@ -501,9 +501,9 @@ private fun PreviewPanel(
     onTransformLayer: (OverlayLayer, Float, Float, Float, Float) -> Unit,
     onTogglePlay: () -> Unit
 ) {
-    Column {
+    Column(modifier = modifier) {
         BoxWithConstraints(
-            modifier = modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black),
+            modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
             if (hasVideo) {
@@ -568,21 +568,6 @@ private fun PreviewPanel(
                         OverlayImage(layer)
                     }
                 }
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            androidx.compose.material3.TextButton(onClick = { player.seekTo((player.currentPosition - 5_000L).coerceAtLeast(0L)) }) {
-                Text("− 5s", color = MutedText, fontSize = 12.sp)
-            }
-            IconButton(onClick = onTogglePlay, modifier = Modifier.size(48.dp)) {
-                Text(if (isPlaying) "Ⅱ" else "▶", color = Accent, fontSize = 23.sp)
-            }
-            androidx.compose.material3.TextButton(onClick = { player.seekTo(player.currentPosition + 5_000L) }) {
-                Text("+ 5s", color = MutedText, fontSize = 12.sp)
             }
         }
     }
