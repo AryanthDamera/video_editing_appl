@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -222,9 +223,9 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 },
                 selectedLayerId = project.selectedLayerId,
                 onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
-                onTransformLayer = { layer, x, y ->
+                onTransformLayer = { layer, x, y, scale, rotation ->
                     viewModel.dispatch(
-                        EditorAction.UpdateLayerTransform(layer.id, x, y, layer.scale, layer.rotationDegrees),
+                        EditorAction.UpdateLayerTransform(layer.id, x, y, scale, rotation),
                         recordHistory = false
                     )
                 },
@@ -274,7 +275,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 ) { Text("＋ Image") }
             }
             OverlayTimelinePanel(
-                layers = project.layers,
+                lanes = project.overlayLanes,
                 durationMs = project.durationMs,
                 zoom = zoom,
                 scroll = timelineScroll,
@@ -304,27 +305,41 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 }
             )
             Spacer(Modifier.height(12.dp))
+            val selectedOverlay = project.layers.firstOrNull { it.id == project.selectedLayerId }
+            val selectedVideo = project.clips.firstOrNull { it.id == project.selectedClipId }
             ClipActions(
-                hasSelection = project.clips.any { it.id == project.selectedClipId } || project.layers.any { it.id == project.selectedLayerId },
-                canSplit = timelineToSourceTimeMs(project.clips, project.playheadMs)?.let {
-                    it.localTimeMs in 1 until it.clip.durationMs && it.clip.id == project.selectedClipId
-                } == true,
+                hasSelection = if (selectedOverlay != null) true else selectedVideo != null,
+                canSplit = if (selectedOverlay != null) {
+                    project.playheadMs > selectedOverlay.startTimelineMs && project.playheadMs < selectedOverlay.endTimelineMs
+                } else {
+                    timelineToSourceTimeMs(project.clips, project.playheadMs)?.let {
+                        it.localTimeMs in 1 until it.clip.durationMs && it.clip.id == project.selectedClipId
+                    } == true
+                },
                 onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString())) },
-                onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedClip) },
-                onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString())) },
-                replaceLabel = when (project.layers.firstOrNull { it.id == project.selectedLayerId }?.type) {
+                onSplit = {
+                    if (selectedOverlay != null) viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString()))
+                    else viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString()))
+                },
+                onDelete = {
+                    if (selectedOverlay != null) viewModel.dispatch(EditorAction.DeleteSelectedLayer)
+                    else viewModel.dispatch(EditorAction.DeleteSelectedClip)
+                },
+                onDuplicate = {
+                    if (selectedOverlay != null) viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString()))
+                    else viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString()))
+                },
+                replaceLabel = when (selectedOverlay?.type) {
                     OverlayType.TEXT -> "Edit text"
                     OverlayType.IMAGE -> "Replace img"
-                    else -> "Replace"
+                    else -> "Replace video"
                 },
                 onReplace = {
-                    val layer = project.layers.firstOrNull { it.id == project.selectedLayerId }
-                    when (layer?.type) {
-                        OverlayType.IMAGE -> { replacingImageLayerId = layer.id; imagePicker.launch(arrayOf("image/*")) }
+                    when (selectedOverlay?.type) {
+                        OverlayType.IMAGE -> { replacingImageLayerId = selectedOverlay.id; imagePicker.launch(arrayOf("image/*")) }
                         OverlayType.TEXT -> {
-                            editingLayerId = layer.id
-                            textDraft = layer.text
+                            editingLayerId = selectedOverlay.id
+                            textDraft = selectedOverlay.text
                             showTextDialog = true
                         }
                         else -> replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
@@ -542,7 +557,7 @@ private fun PreviewPanel(
     layers: List<OverlayLayer>,
     selectedLayerId: String?,
     onSelectLayer: (String) -> Unit,
-    onTransformLayer: (OverlayLayer, Float, Float) -> Unit,
+    onTransformLayer: (OverlayLayer, Float, Float, Float, Float) -> Unit,
     onTogglePlay: () -> Unit
 ) {
     Column {
@@ -581,22 +596,20 @@ private fun PreviewPanel(
                             x = ((layer.normalizedX - 0.5f) * maxWidth.value).dp,
                             y = ((layer.normalizedY - 0.5f) * maxHeight.value).dp
                         )
-                        .then(
-                            if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp))
-                            else Modifier
-                        )
-                        .pointerInput(layer.id) {
+                        .then(if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp)) else Modifier)
+                        .pointerInput(layer.id, layer.normalizedX, layer.normalizedY, layer.scale, layer.rotationDegrees) {
                             var currentX = layer.normalizedX
                             var currentY = layer.normalizedY
-                            detectDragGestures(
-                                onDragStart = { onSelectLayer(layer.id) },
-                                onDrag = { change, drag ->
-                                    change.consume()
-                                    currentX = (currentX + drag.x / previewWidthPx).coerceIn(0f, 1f)
-                                    currentY = (currentY + drag.y / previewHeightPx).coerceIn(0f, 1f)
-                                    onTransformLayer(layer, currentX, currentY)
-                                }
-                            )
+                            var currentScale = layer.scale
+                            var currentRotation = layer.rotationDegrees
+                            detectTransformGestures { _, pan, zoomChange, rotationChange ->
+                                if (selectedLayerId != layer.id) onSelectLayer(layer.id)
+                                currentX = (currentX + pan.x / previewWidthPx).coerceIn(0f, 1f)
+                                currentY = (currentY + pan.y / previewHeightPx).coerceIn(0f, 1f)
+                                currentScale = (currentScale * zoomChange).coerceIn(0.25f, 4f)
+                                currentRotation = (currentRotation + rotationChange).coerceIn(-180f, 180f)
+                                onTransformLayer(layer, currentX, currentY, currentScale, currentRotation)
+                            }
                         }
                         .pointerInput(layer.id) {
                             detectTapGestures(onTap = { onSelectLayer(layer.id) })
@@ -608,8 +621,7 @@ private fun PreviewPanel(
                             color = Color(layer.colorArgb),
                             fontSize = (layer.fontSizeSp * layer.scale).sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.graphicsLayer(rotationZ = layer.rotationDegrees)
-                                .padding(horizontal = 5.dp, vertical = 3.dp)
+                            modifier = Modifier.graphicsLayer(rotationZ = layer.rotationDegrees).padding(horizontal = 5.dp, vertical = 3.dp)
                         )
                     } else {
                         OverlayImage(layer)
@@ -887,7 +899,7 @@ private fun TimelineClipCard(
 
 @Composable
 private fun OverlayTimelinePanel(
-    layers: List<OverlayLayer>,
+    lanes: List<List<OverlayLayer>>,
     durationMs: Long,
     zoom: Float,
     scroll: ScrollState,
@@ -898,94 +910,79 @@ private fun OverlayTimelinePanel(
 ) {
     val density = LocalDensity.current
     val contentWidth = (durationMs / 1000f * zoom).coerceAtLeast(320f).dp
+    val laneHeight = 48.dp
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             .clip(RoundedCornerShape(12.dp)).background(Panel).padding(vertical = 8.dp)
     ) {
-        Text("OVERLAY LAYERS", color = MutedText, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+        Text("OVERLAY LAYERS  ·  ${lanes.size} TRACK${if (lanes.size == 1) "" else "S"}",
+            color = MutedText, fontSize = 9.sp, fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 8.dp))
         Spacer(Modifier.height(6.dp))
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(58.dp)) {
-            val viewportWidth = maxWidth
-            Row(
-                modifier = Modifier.horizontalScroll(scroll)
-                    .width(contentWidth + viewportWidth)
-                    .padding(horizontal = viewportWidth / 2f)
-                    .height(58.dp)
-            ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (layers.isEmpty()) {
-                    Text("Add text or image overlays", color = MutedText, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterStart))
-                }
-                layers.forEach { layer ->
-                    val left = (layer.startTimelineMs / 1000f * zoom).dp
-                    val width = (layer.durationMs / 1000f * zoom).coerceAtLeast(34f).dp
-                    Box(
-                        modifier = Modifier.offset(x = left, y = 7.dp).width(width).height(42.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (selectedLayerId == layer.id) Accent else Color(0xFF58634A))
-                            .border(if (selectedLayerId == layer.id) 2.dp else 0.dp, if (selectedLayerId == layer.id) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
-                            .pointerInput(layer.id) {
-                                detectTapGestures(onTap = { onSelect(layer.id) })
-                            }
-                            .pointerInput(layer.id, zoom) {
-                                var pendingStart = layer.startTimelineMs
-                                detectDragGestures(
-                                    onDragStart = {
-                                        pendingStart = layer.startTimelineMs
-                                        onSelect(layer.id)
-                                    },
-                                    onDrag = { change, drag ->
-                                        change.consume()
-                                        val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
-                                        pendingStart += deltaMs
-                                        onMove(layer.id, pendingStart)
-                                    }
-                                )
-                            },
-                        contentAlignment = Alignment.Center
+        if (lanes.isEmpty()) {
+            Text("Add text or image overlays", color = MutedText, fontSize = 11.sp, modifier = Modifier.padding(8.dp))
+        }
+        lanes.forEachIndexed { laneIndex, lane ->
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(laneHeight)) {
+                Text("V${laneIndex + 1}", color = MutedText, fontSize = 9.sp, modifier = Modifier.width(28.dp).padding(start = 8.dp))
+                BoxWithConstraints(modifier = Modifier.weight(1f).height(laneHeight)) {
+                    val viewportWidth = maxWidth
+                    Row(
+                        modifier = Modifier.horizontalScroll(scroll)
+                            .width(contentWidth + viewportWidth)
+                            .padding(horizontal = viewportWidth / 2f)
+                            .height(laneHeight)
                     ) {
-                        Box(
-                            modifier = Modifier.align(Alignment.CenterStart).width(6.dp).height(42.dp)
-                                .pointerInput(layer.id, zoom) {
-                                    var pendingStart = layer.startTimelineMs
-                                    detectDragGestures(
-                                        onDragStart = { pendingStart = layer.startTimelineMs },
-                                        onDrag = { change, drag ->
-                                            change.consume()
-                                            val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
-                                            pendingStart = (pendingStart + deltaMs).coerceIn(0L, layer.endTimelineMs - 1L)
-                                            onTrim(layer.id, pendingStart, layer.endTimelineMs)
-                                        }
-                                    )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            lane.forEach { layer ->
+                                val left = (layer.startTimelineMs / 1000f * zoom).dp
+                                val width = (layer.durationMs / 1000f * zoom).coerceAtLeast(34f).dp
+                                Box(
+                                    modifier = Modifier.offset(x = left, y = 4.dp).width(width).height(38.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (selectedLayerId == layer.id) Accent else Color(0xFF58634A))
+                                        .border(if (selectedLayerId == layer.id) 2.dp else 0.dp, if (selectedLayerId == layer.id) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
+                                        .pointerInput(layer.id) { detectTapGestures(onTap = { onSelect(layer.id) }) }
+                                        .pointerInput(layer.id, zoom) {
+                                            var pendingStart = layer.startTimelineMs
+                                            detectDragGestures(onDragStart = { pendingStart = layer.startTimelineMs; onSelect(layer.id) },
+                                                onDrag = { change, drag ->
+                                                    change.consume()
+                                                    pendingStart += (drag.x / (zoom * density.density) * 1000f).toLong()
+                                                    onMove(layer.id, pendingStart)
+                                                })
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(Modifier.align(Alignment.CenterStart).width(6.dp).height(38.dp)
+                                        .pointerInput(layer.id, zoom) {
+                                            var pendingStart = layer.startTimelineMs
+                                            detectDragGestures(onDragStart = { pendingStart = layer.startTimelineMs },
+                                                onDrag = { change, drag ->
+                                                    change.consume()
+                                                    pendingStart = (pendingStart + (drag.x / (zoom * density.density) * 1000f).toLong()).coerceIn(0L, layer.endTimelineMs - 1L)
+                                                    onTrim(layer.id, pendingStart, layer.endTimelineMs)
+                                                })
+                                        })
+                                    Box(Modifier.align(Alignment.CenterEnd).width(6.dp).height(38.dp)
+                                        .pointerInput(layer.id, zoom) {
+                                            var pendingEnd = layer.endTimelineMs
+                                            detectDragGestures(onDragStart = { pendingEnd = layer.endTimelineMs },
+                                                onDrag = { change, drag ->
+                                                    change.consume()
+                                                    pendingEnd = (pendingEnd + (drag.x / (zoom * density.density) * 1000f).toLong()).coerceIn(layer.startTimelineMs + 1L, durationMs)
+                                                    onTrim(layer.id, layer.startTimelineMs, pendingEnd)
+                                                })
+                                        })
+                                    Text((if (layer.type == OverlayType.TEXT) "T " else "▧ ") + layer.name,
+                                        color = if (selectedLayerId == layer.id) Color.Black else Color.White,
+                                        fontSize = 9.sp, maxLines = 2, modifier = Modifier.padding(horizontal = 7.dp))
                                 }
-                        )
-                        Box(
-                            modifier = Modifier.align(Alignment.CenterEnd).width(6.dp).height(42.dp)
-                                .pointerInput(layer.id, zoom) {
-                                    var pendingEnd = layer.endTimelineMs
-                                    detectDragGestures(
-                                        onDragStart = { pendingEnd = layer.endTimelineMs },
-                                        onDrag = { change, drag ->
-                                            change.consume()
-                                            val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
-                                            pendingEnd = (pendingEnd + deltaMs).coerceIn(layer.startTimelineMs + 1L, durationMs)
-                                            onTrim(layer.id, layer.startTimelineMs, pendingEnd)
-                                        }
-                                    )
-                                }
-                        )
-                        Text(
-                            text = (if (layer.type == OverlayType.TEXT) "T " else "▧ ") + layer.name,
-                            color = if (selectedLayerId == layer.id) Color.Black else Color.White,
-                            fontSize = 9.sp,
-                            maxLines = 2,
-                            modifier = Modifier.padding(horizontal = 5.dp)
-                        )
+                            }
+                        }
                     }
                 }
             }
-        }
         }
     }
 }
