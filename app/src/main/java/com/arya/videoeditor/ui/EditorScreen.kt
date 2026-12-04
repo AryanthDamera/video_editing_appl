@@ -673,15 +673,21 @@ private fun PreviewPanel(
                                             angleDelta = Math.toDegrees(angle.toDouble()).toFloat()
                                         }
                                     }
-                                    if (pointers.size >= 2 &&
-                                        (dx != 0f || dy != 0f || zoomFactor != 1f || angleDelta != 0f)
-                                    ) {
+                                    val hasPositionChange = dx != 0f || dy != 0f
+                                    val hasTwoFingerChange = pointers.size >= 2 &&
+                                        (zoomFactor != 1f || angleDelta != 0f)
+                                    if (hasPositionChange || hasTwoFingerChange) {
+                                        // One finger moves the selected layer. With two fingers,
+                                        // centroid movement also repositions while distance/angle
+                                        // changes resize and rotate it.
                                         x = (x + dx / size.width).coerceIn(0f, 1f)
                                         y = (y + dy / size.height).coerceIn(0f, 1f)
-                                        scale = (scale * zoomFactor).coerceIn(0.05f, 10f)
-                                        rotation = (rotation + angleDelta).coerceIn(-180f, 180f)
-                                        // Render every gesture frame immediately. Project state and
-                                        // undo history are committed only once when the gesture ends.
+                                        if (pointers.size >= 2) {
+                                            scale = (scale * zoomFactor).coerceIn(0.05f, 10f)
+                                            rotation = (rotation + angleDelta).coerceIn(-180f, 180f)
+                                        }
+                                        // Keep gesture updates in the graphics layer so pointer
+                                        // movement doesn't repeatedly re-layout overlay content.
                                         gesturePreviewX = x
                                         gesturePreviewY = y
                                         gesturePreviewScale = scale
@@ -744,11 +750,18 @@ private fun PreviewPanel(
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .offset(
-                                x = ((renderX - 0.5f) * maxWidth.value).dp,
-                                y = ((renderY - 0.5f) * maxHeight.value).dp
-                            )
-                            .graphicsLayer(scaleX = if (layer.type == OverlayType.TEXT) 1f else renderScale, scaleY = if (layer.type == OverlayType.TEXT) 1f else renderScale, rotationZ = renderRotation)
+                            .graphicsLayer {
+                                val useGesturePreview = selectedLayerId == layer.id && gesturePreviewActive
+                                val x = if (useGesturePreview) gesturePreviewX else previewX
+                                val y = if (useGesturePreview) gesturePreviewY else previewY
+                                val scale = if (useGesturePreview) gesturePreviewScale else previewScale
+                                val rotation = if (useGesturePreview) gesturePreviewRotation else previewRotation
+                                translationX = (x - 0.5f) * previewWidthPx
+                                translationY = (y - 0.5f) * previewHeightPx
+                                scaleX = scale
+                                scaleY = scale
+                                rotationZ = rotation
+                            }
                             .then(if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp)) else Modifier)
                             .sizeIn(minWidth = 112.dp, minHeight = 112.dp)
                             .pointerInput(layer.id) {
@@ -831,7 +844,7 @@ private fun PreviewPanel(
                             Text(
                                 text = layer.text,
                                 color = Color(layer.colorArgb),
-                                fontSize = (layer.fontSizeSp * renderScale).sp,
+                                fontSize = layer.fontSizeSp.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
                             )
