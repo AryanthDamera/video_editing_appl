@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -112,6 +113,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     var zoom by remember { mutableFloatStateOf(project.zoom) }
     var showTextDialog by remember { mutableStateOf(false) }
     var textDraft by remember { mutableStateOf("Text") }
+    var editingLayerId by remember { mutableStateOf<String?>(null) }
+    val timelineScroll = rememberScrollState()
     val thumbnailCache = remember(context) { ThumbnailCache(context) }
 
     val picker = rememberLauncherForActivityResult(
@@ -133,9 +136,15 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            viewModel.dispatch(
-                EditorAction.AddImageLayer(UUID.randomUUID().toString(), uri.toString(), project.playheadMs)
-            )
+            val selectedLayer = project.layers.firstOrNull { it.id == project.selectedLayerId }
+            if (selectedLayer?.type == OverlayType.IMAGE) {
+                val displayName = context.contentResolver.query(
+                    uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
+                )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "Image"
+                viewModel.dispatch(EditorAction.ReplaceLayerImage(selectedLayer.id, uri.toString(), displayName))
+            } else {
+                viewModel.dispatch(EditorAction.AddImageLayer(UUID.randomUUID().toString(), uri.toString(), project.playheadMs))
+            }
         }
     }
 
@@ -264,6 +273,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 layers = project.layers,
                 durationMs = project.durationMs,
                 zoom = zoom,
+                scroll = timelineScroll,
                 selectedLayerId = project.selectedLayerId,
                 onSelect = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
                 onMove = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
@@ -273,6 +283,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 project = project,
                 thumbnailCache = thumbnailCache,
                 zoom = zoom,
+                scroll = timelineScroll,
                 onZoomChange = {
                     zoom = it.coerceIn(20f, 160f)
                     viewModel.dispatch(EditorAction.SetZoom(zoom), recordHistory = false)
@@ -290,7 +301,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             )
             Spacer(Modifier.height(12.dp))
             ClipActions(
-                hasSelection = project.clips.any { it.id == project.selectedClipId },
+                hasSelection = project.clips.any { it.id == project.selectedClipId } || project.layers.any { it.id == project.selectedLayerId },
                 canSplit = timelineToSourceTimeMs(project.clips, project.playheadMs)?.let {
                     it.localTimeMs in 1 until it.clip.durationMs && it.clip.id == project.selectedClipId
                 } == true,
@@ -298,7 +309,23 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString())) },
                 onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedClip) },
                 onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString())) },
-                onReplace = { replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+                replaceLabel = when (project.layers.firstOrNull { it.id == project.selectedLayerId }?.type) {
+                    OverlayType.TEXT -> "Edit text"
+                    OverlayType.IMAGE -> "Replace img"
+                    else -> "Replace"
+                },
+                onReplace = {
+                    val layer = project.layers.firstOrNull { it.id == project.selectedLayerId }
+                    when (layer?.type) {
+                        OverlayType.IMAGE -> imagePicker.launch(arrayOf("image/*"))
+                        OverlayType.TEXT -> {
+                            editingLayerId = layer.id
+                            textDraft = layer.text
+                            showTextDialog = true
+                        }
+                        else -> replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    }
+                }
             )
             SelectedClipAudio(
                 clip = project.clips.firstOrNull { it.id == project.selectedClipId },
@@ -326,8 +353,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     }
     if (showTextDialog) {
         AlertDialog(
-            onDismissRequest = { showTextDialog = false },
-            title = { Text("Add text overlay") },
+            onDismissRequest = { showTextDialog = false; editingLayerId = null },
+            title = { Text(if (editingLayerId == null) "Add text overlay" else "Replace text overlay") },
             text = {
                 OutlinedTextField(
                     value = textDraft,
@@ -338,14 +365,18 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (project.durationMs > 0L) viewModel.dispatch(
-                        EditorAction.AddTextLayer(UUID.randomUUID().toString(), textDraft, project.playheadMs)
-                    )
+                    val editingId = editingLayerId
+                    if (editingId != null) {
+                        viewModel.dispatch(EditorAction.UpdateLayerText(editingId, textDraft))
+                    } else if (project.durationMs > 0L) {
+                        viewModel.dispatch(EditorAction.AddTextLayer(UUID.randomUUID().toString(), textDraft, project.playheadMs))
+                    }
+                    editingLayerId = null
                     showTextDialog = false
                 }) { Text("Add") }
             },
             dismissButton = {
-                TextButton(onClick = { showTextDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showTextDialog = false; editingLayerId = null }) { Text("Cancel") }
             }
         )
     }
@@ -508,13 +539,13 @@ private fun TimelinePanel(
     project: EditorProject,
     thumbnailCache: ThumbnailCache,
     zoom: Float,
+    scroll: ScrollState,
     onZoomChange: (Float) -> Unit,
     onSelect: (String) -> Unit,
     onMove: (Int, Int) -> Unit,
     onTrim: (VideoClip, Long, Long) -> Unit,
     onSeek: (Long) -> Unit
 ) {
-    val scroll = rememberScrollState()
     val density = LocalDensity.current
     val latestOnSeek by rememberUpdatedState(onSeek)
     var autoScrolling by remember { mutableStateOf(false) }
@@ -732,21 +763,29 @@ private fun OverlayTimelinePanel(
     layers: List<OverlayLayer>,
     durationMs: Long,
     zoom: Float,
+    scroll: ScrollState,
     selectedLayerId: String?,
     onSelect: (String) -> Unit,
     onMove: (String, Long) -> Unit,
     onTrim: (String, Long, Long) -> Unit
 ) {
-    val scroll = rememberScrollState()
     val density = LocalDensity.current
     val contentWidth = (durationMs / 1000f * zoom).coerceAtLeast(320f).dp
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            .clip(RoundedCornerShape(12.dp)).background(Panel).padding(8.dp)
+            .clip(RoundedCornerShape(12.dp)).background(Panel).padding(vertical = 8.dp)
     ) {
-        Text("OVERLAY LAYERS", color = MutedText, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text("OVERLAY LAYERS", color = MutedText, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 8.dp))
         Spacer(Modifier.height(6.dp))
-        Row(modifier = Modifier.horizontalScroll(scroll).width(contentWidth).height(58.dp)) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(58.dp)) {
+            val viewportWidth = maxWidth
+            Row(
+                modifier = Modifier.horizontalScroll(scroll)
+                    .width(contentWidth + viewportWidth)
+                    .padding(horizontal = viewportWidth / 2f)
+                    .height(58.dp)
+            ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (layers.isEmpty()) {
                     Text("Add text or image overlays", color = MutedText, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterStart))
@@ -820,9 +859,9 @@ private fun OverlayTimelinePanel(
                 }
             }
         }
+        }
     }
 }
-
 @Composable
 private fun SelectedOverlayControls(
     layer: OverlayLayer?,
@@ -891,7 +930,8 @@ private fun ClipActions(
     onSplit: () -> Unit,
     onDelete: () -> Unit,
     onDuplicate: () -> Unit,
-    onReplace: () -> Unit
+    onReplace: () -> Unit,
+    replaceLabel: String = "Replace"
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(8.dp),
@@ -900,7 +940,7 @@ private fun ClipActions(
     ) {
         ActionButton("＋", "Add", true, onAdd)
         ActionButton("✂", "Split", canSplit, onSplit)
-        ActionButton("⇄", "Replace", hasSelection, onReplace)
+        ActionButton("⇄", replaceLabel, hasSelection, onReplace)
         ActionButton("▣", "Copy", hasSelection, onDuplicate)
         ActionButton("⌫", "Delete", hasSelection, onDelete)
     }
