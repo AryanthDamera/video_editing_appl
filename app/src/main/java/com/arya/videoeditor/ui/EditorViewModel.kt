@@ -57,7 +57,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val imported = withContext(Dispatchers.IO) {
                 uris.mapNotNull { uri ->
-                    runCatching {
+                    try {
                         runCatching {
                             getApplication<Application>().contentResolver.takePersistableUriPermission(
                                 uri,
@@ -65,14 +65,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             )
                         }
                         val retriever = MediaMetadataRetriever()
+                        val duration: Long
                         try {
-                            retriever.setDataSource(getApplication(), uri)
-                            val duration = retriever.extractMetadata(
+                            retriever.setDataSource(getApplication<Application>(), uri)
+                            duration = retriever.extractMetadata(
                                 MediaMetadataRetriever.METADATA_KEY_DURATION
                             )?.toLongOrNull() ?: 0L
-                            if (duration <= 0L) return@runCatching null
+                        } finally {
+                            retriever.release()
+                        }
+                        if (duration <= 0L) {
+                            null
+                        } else {
                             val name = getApplication<Application>().contentResolver
-                                .query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                                .query(
+                                    uri,
+                                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                                    null,
+                                    null,
+                                    null
+                                )
                                 ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
                                 ?: "Video ${UUID.randomUUID().toString().take(4)}"
                             VideoClip(
@@ -80,10 +92,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                                 displayName = name,
                                 sourceDurationMs = duration
                             )
-                        } finally {
-                            retriever.release()
                         }
-                    }.getOrNull()
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
             }
             if (imported.isNotEmpty()) dispatch(EditorAction.ImportClips(imported))
