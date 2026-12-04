@@ -198,7 +198,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
 
     Surface(modifier = Modifier.fillMaxSize(), color = EditorBackground) {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             TopBar(project.name, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo, onProjects = { showProjectManager = true })
             Text(
@@ -208,6 +208,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
             )
             PreviewPanel(
+                modifier = Modifier.fillMaxWidth(),
                 player = player,
                 hasVideo = project.clips.isNotEmpty(),
                 isPlaying = playing,
@@ -231,7 +232,10 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 },
                 onTogglePlay = { if (player.isPlaying) player.pause() else player.play() }
             )
-            Spacer(Modifier.height(14.dp))
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+            ) {
+            Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -307,6 +311,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             Spacer(Modifier.height(12.dp))
             val selectedOverlay = project.layers.firstOrNull { it.id == project.selectedLayerId }
             val selectedVideo = project.clips.firstOrNull { it.id == project.selectedClipId }
+            }
             ClipActions(
                 hasSelection = if (selectedOverlay != null) true else selectedVideo != null,
                 canSplit = if (selectedOverlay != null) {
@@ -551,6 +556,7 @@ private fun TopBar(
 
 @Composable
 private fun PreviewPanel(
+    modifier: Modifier = Modifier,
     player: ExoPlayer,
     hasVideo: Boolean,
     isPlaying: Boolean,
@@ -562,7 +568,7 @@ private fun PreviewPanel(
 ) {
     Column {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().height(218.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black),
+            modifier = modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
             if (hasVideo) {
@@ -695,7 +701,7 @@ private fun TimelinePanel(
     val timelineWidth = (contentSeconds * zoom).coerceAtLeast(320f).dp
 
     BoxWithConstraints(
-        modifier = Modifier.fillMaxWidth().height(144.dp).clip(RoundedCornerShape(14.dp)).background(Panel)
+        modifier = Modifier.fillMaxWidth().height(118.dp).clip(RoundedCornerShape(14.dp)).background(Panel)
             .transformable(state = transformState, canPan = { false })
     ) {
         val viewportWidthPx = with(density) { maxWidth.toPx() }
@@ -910,7 +916,7 @@ private fun OverlayTimelinePanel(
 ) {
     val density = LocalDensity.current
     val contentWidth = (durationMs / 1000f * zoom).coerceAtLeast(320f).dp
-    val laneHeight = 48.dp
+    val laneHeight = 40.dp
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             .clip(RoundedCornerShape(12.dp)).background(Panel).padding(vertical = 8.dp)
@@ -918,7 +924,6 @@ private fun OverlayTimelinePanel(
         Text("OVERLAY LAYERS  ·  ${lanes.size} TRACK${if (lanes.size == 1) "" else "S"}",
             color = MutedText, fontSize = 9.sp, fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 8.dp))
-        Spacer(Modifier.height(6.dp))
         if (lanes.isEmpty()) {
             Text("Add text or image overlays", color = MutedText, fontSize = 11.sp, modifier = Modifier.padding(8.dp))
         }
@@ -938,7 +943,7 @@ private fun OverlayTimelinePanel(
                                 val left = (layer.startTimelineMs / 1000f * zoom).dp
                                 val width = (layer.durationMs / 1000f * zoom).coerceAtLeast(34f).dp
                                 Box(
-                                    modifier = Modifier.offset(x = left, y = 4.dp).width(width).height(38.dp)
+                                    modifier = Modifier.offset(x = left, y = 3.dp).width(width).height(34.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(if (selectedLayerId == layer.id) Accent else Color(0xFF58634A))
                                         .border(if (selectedLayerId == layer.id) 2.dp else 0.dp, if (selectedLayerId == layer.id) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
@@ -954,7 +959,7 @@ private fun OverlayTimelinePanel(
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Box(Modifier.align(Alignment.CenterStart).width(6.dp).height(38.dp)
+                                    Box(Modifier.align(Alignment.CenterStart).width(6.dp).height(34.dp)
                                         .pointerInput(layer.id, zoom) {
                                             var pendingStart = layer.startTimelineMs
                                             detectDragGestures(onDragStart = { pendingStart = layer.startTimelineMs },
@@ -964,7 +969,7 @@ private fun OverlayTimelinePanel(
                                                     onTrim(layer.id, pendingStart, layer.endTimelineMs)
                                                 })
                                         })
-                                    Box(Modifier.align(Alignment.CenterEnd).width(6.dp).height(38.dp)
+                                    Box(Modifier.align(Alignment.CenterEnd).width(6.dp).height(34.dp)
                                         .pointerInput(layer.id, zoom) {
                                             var pendingEnd = layer.endTimelineMs
                                             detectDragGestures(onDragStart = { pendingEnd = layer.endTimelineMs },
