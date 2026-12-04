@@ -17,11 +17,14 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.Transformer
+import androidx.media3.effect.OverlayEffect
 import com.arya.videoeditor.data.EditorAction
 import com.arya.videoeditor.data.EditorProject
 import com.arya.videoeditor.data.EditorProjectStorage
 import com.arya.videoeditor.data.ObjectTrackingEngine
 import com.arya.videoeditor.data.timelineToSourceTimeMs
+import com.arya.videoeditor.data.timelineStartForClip
+import com.arya.videoeditor.export.TimelineLayerCanvasOverlay
 import com.arya.videoeditor.data.VideoClip
 import com.arya.videoeditor.data.reduceProject
 import kotlinx.coroutines.CancellationException
@@ -226,91 +229,137 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     @OptIn(UnstableApi::class)
     fun exportProject(destinationUri: Uri) {
         if (_isExporting.value) return
-        val clips = _project.value.clips
+        val snapshot = _project.value
+        val clips = snapshot.clips
         if (clips.isEmpty()) {
             _exportError.value = "Add at least one video before exporting."
             return
         }
+
         _isExporting.value = true
         _exportError.value = null
-        _exportStatus.value = "Preparing video…"
-        val outputFile = File(getApplication<Application>().cacheDir, "arya-export-" + UUID.randomUUID() + ".mp4")
-        try {
-            val editedItems = clips.map { clip ->
-                val mediaItem = MediaItem.Builder()
-                    .setUri(Uri.parse(clip.sourceUri))
-                    .setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(clip.trimStartMs)
-                            .setEndPositionMs(clip.trimEndMs)
+        _exportStatus.value = "Preparing overlays…"
+        val outputFile = File(
+            getApplication<Application>().cacheDir,
+            "arya-export-" + UUID.randomUUID() + ".mp4"
+        )
+        val context = getApplication<Application>()
+
+        viewModelScope.launch {
+            try {
+                // Decode image overlays away from the UI thread before starting the GPU export.
+                val editedItems = withContext(Dispatchers.IO) {
+                    clips.mapIndexed { clipIndex, clip ->
+                        val mediaItem = MediaItem.Builder()
+                            .setUri(Uri.parse(clip.sourceUri))
+                            .setClippingConfiguration(
+                                MediaItem.ClippingConfiguration.Builder()
+                                    .setStartPositionMs(clip.trimStartMs)
+                                    .setEndPositionMs(clip.trimEndMs)
+                                    .build()
+                            )
                             .build()
-                    )
-                    .build()
-                val removeAudio = clip.isMuted || clip.volume <= 0f
-                val itemBuilder = EditedMediaItem.Builder(mediaItem).setRemoveAudio(removeAudio)
-                if (!removeAudio) {
-                    val channelMixer = ChannelMixingAudioProcessor()
-                    for (inputChannels in 1..6) {
-                        channelMixer.putChannelMixingMatrix(
-                            ChannelMixingMatrix.createForConstantPower(inputChannels, 2).scaleBy(clip.volume)
-                        )
+
+                        val audioProcessors = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
+                        val removeAudio = clip.isMuted || clip.volume <= 0f
+                        if (!removeAudio) {
+                            val channelMixer = ChannelMixingAudioProcessor()
+                            for (inputChannels in 1..6) {
+                                channelMixer.putChannelMixingMatrix(
+                                    ChannelMixingMatrix.createForConstantPower(inputChannels, 2)
+                                        .scaleBy(clip.volume)
+                                )
+                            }
+                            audioProcessors += ToInt16PcmAudioProcessor()
+                            audioProcessors += channelMixer
+                        }
+
+                        val clipTimelineStartMs = timelineStartForClip(clips, clipIndex)
+                        val clipTimelineEndMs = clipTimelineStartMs + clip.durationMs
+                        val overlayLayers = snapshot.layers.filter { layer ->
+                            layer.startTimelineMs < clipTimelineEndMs &&
+                                layer.endTimelineMs > clipTimelineStartMs
+                        }
+                        val textureOverlays = overlayLayers.map { layer ->
+                            TimelineLayerCanvasOverlay.create(
+                                context = context,
+                                layer = layer,
+                                clip = clip,
+                                clipTimelineStartMs = clipTimelineStartMs
+                            )
+                        }
+                        val videoEffects = if (textureOverlays.isEmpty()) {
+                            emptyList()
+                        } else {
+                            listOf(OverlayEffect(textureOverlays))
+                        }
+
+                        EditedMediaItem.Builder(mediaItem)
+                            .setRemoveAudio(removeAudio)
+                            .setEffects(Effects(audioProcessors, videoEffects))
+                            .build()
                     }
-                    itemBuilder.setEffects(
-                        Effects(listOf(ToInt16PcmAudioProcessor(), channelMixer), emptyList())
-                    )
                 }
-                itemBuilder.build()
-            }
-            val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
-            val composition = Composition.Builder(sequence).build()
-            val context = getApplication<Application>()
-            val listener = object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, result: ExportResult) {
-                    _exportStatus.value = "Copying finished video…"
-                    viewModelScope.launch(Dispatchers.IO) {
-                        try {
-                            val output = context.contentResolver.openOutputStream(destinationUri, "w")
-                                ?: throw IllegalStateException("Could not open the selected save location.")
-                            output.use { stream ->
-                                FileInputStream(outputFile).use { input -> input.copyTo(stream) }
-                            }
-                            withContext(Dispatchers.Main) {
-                                _exportStatus.value = "Export complete. Video saved."
-                            }
-                        } catch (error: Exception) {
-                            withContext(Dispatchers.Main) {
-                                _exportError.value = error.message ?: "Could not save the exported video."
-                                _exportStatus.value = null
-                            }
-                        } finally {
-                            outputFile.delete()
-                            withContext(Dispatchers.Main) {
-                                activeTransformer = null
-                                _isExporting.value = false
+
+                val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
+                val composition = Composition.Builder(sequence).build()
+
+                withContext(Dispatchers.Main) {
+                    _exportStatus.value = "Rendering video and overlays…"
+                    val listener = object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, result: ExportResult) {
+                            _exportStatus.value = "Saving finished video…"
+                            viewModelScope.launch(Dispatchers.IO) {
+                                try {
+                                    val output = context.contentResolver.openOutputStream(destinationUri, "w")
+                                        ?: throw IllegalStateException("Could not open the selected save location.")
+                                    output.use { stream ->
+                                        FileInputStream(outputFile).use { input -> input.copyTo(stream) }
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        _exportStatus.value = "Export complete. Video saved."
+                                    }
+                                } catch (error: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        _exportError.value = error.message
+                                            ?: "Could not save the exported video."
+                                        _exportStatus.value = null
+                                    }
+                                } finally {
+                                    outputFile.delete()
+                                    withContext(Dispatchers.Main) {
+                                        activeTransformer = null
+                                        _isExporting.value = false
+                                    }
+                                }
                             }
                         }
+
+                        override fun onError(
+                            composition: Composition,
+                            result: ExportResult,
+                            exception: ExportException
+                        ) {
+                            outputFile.delete()
+                            activeTransformer = null
+                            _exportError.value = exception.message ?: "Video export failed."
+                            _exportStatus.value = null
+                            _isExporting.value = false
+                        }
                     }
+
+                    activeTransformer = Transformer.Builder(context).addListener(listener).build()
+                    activeTransformer?.start(composition, outputFile.absolutePath)
                 }
-                override fun onError(
-                    composition: Composition,
-                    result: ExportResult,
-                    exception: ExportException
-                ) {
-                    outputFile.delete()
+            } catch (error: Exception) {
+                outputFile.delete()
+                withContext(Dispatchers.Main) {
                     activeTransformer = null
-                    _exportError.value = exception.message ?: "Video export failed."
+                    _exportError.value = error.message ?: "Could not start video export."
                     _exportStatus.value = null
                     _isExporting.value = false
                 }
             }
-            activeTransformer = Transformer.Builder(context).addListener(listener).build()
-            activeTransformer?.start(composition, outputFile.absolutePath)
-        } catch (error: Exception) {
-            outputFile.delete()
-            activeTransformer = null
-            _exportError.value = error.message ?: "Could not start video export."
-            _exportStatus.value = null
-            _isExporting.value = false
         }
     }
 
