@@ -123,6 +123,12 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val timelineScroll = rememberScrollState()
     val timelineLanes = remember(project.layers) { buildOverlayLanes(project.layers) }
     val thumbnailCache = remember(context) { ThumbnailCache(context) }
+    val selectedClip = project.clips.firstOrNull { it.id == project.selectedClipId }
+    val splitPosition = timelineToSourceTimeMs(project.clips, project.playheadMs)
+    val canSplitSelectedClip = selectedClip != null &&
+        splitPosition != null &&
+        splitPosition.clip.id == selectedClip.id &&
+        splitPosition.localTimeMs in 1 until splitPosition.clip.durationMs
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
@@ -240,10 +246,20 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     ) { Text(if (exporting) "Exporting…" else "Export") }
                 }
             }
+            ClipActions(
+                hasSelection = selectedClip != null,
+                canSplit = canSplitSelectedClip,
+                onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                onSplit = { viewModel.dispatch(EditorAction.SplitAtPlayhead(UUID.randomUUID().toString())) },
+                onDelete = { viewModel.dispatch(EditorAction.DeleteSelectedClip) },
+                onDuplicate = { viewModel.dispatch(EditorAction.DuplicateSelectedClip(UUID.randomUUID().toString())) },
+                onReplace = { replacePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                replaceLabel = "Replace"
+            )
             Row(modifier = Modifier.fillMaxWidth().padding(bottom = 3.dp), horizontalArrangement = Arrangement.End) {
                 Text(
-                    text = if (project.selectedClipId != null) "TRIM SELECTED CLIP  •  DRAG YELLOW EDGE HANDLES" else "SELECT A VIDEO CLIP TO TRIM",
-                    color = if (project.selectedClipId != null) Accent else MutedText,
+                    text = if (selectedClip != null) "TRIM SELECTED CLIP  •  DRAG YELLOW EDGE HANDLES" else "SELECT A VIDEO CLIP TO TRIM",
+                    color = if (selectedClip != null) Accent else MutedText,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.35.sp
