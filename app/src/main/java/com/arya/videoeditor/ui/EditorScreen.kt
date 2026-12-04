@@ -49,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -374,18 +375,21 @@ private fun PreviewPanel(
                             if (selectedLayerId == layer.id) Modifier.border(1.dp, Accent, RoundedCornerShape(4.dp))
                             else Modifier
                         )
-                        .pointerInput(layer.id, previewWidthPx, previewHeightPx) {
+                        .pointerInput(layer.id) {
+                            var currentX = layer.normalizedX
+                            var currentY = layer.normalizedY
                             detectDragGestures(
                                 onDragStart = { onSelectLayer(layer.id) },
                                 onDrag = { change, drag ->
                                     change.consume()
-                                    onTransformLayer(
-                                        layer,
-                                        (layer.normalizedX + drag.x / previewWidthPx).coerceIn(0f, 1f),
-                                        (layer.normalizedY + drag.y / previewHeightPx).coerceIn(0f, 1f)
-                                    )
+                                    currentX = (currentX + drag.x / previewWidthPx).coerceIn(0f, 1f)
+                                    currentY = (currentY + drag.y / previewHeightPx).coerceIn(0f, 1f)
+                                    onTransformLayer(layer, currentX, currentY)
                                 }
                             )
+                        }
+                        .pointerInput(layer.id) {
+                            detectTapGestures(onTap = { onSelectLayer(layer.id) })
                         }
                 ) {
                     if (layer.type == OverlayType.TEXT) {
@@ -428,7 +432,7 @@ private fun OverlayImage(layer: OverlayLayer) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 layer.imageUri?.let { uri ->
-                    context.contentResolver.openInputStream(Uri.parse(uri))?.use(BitmapFactory::decodeStream)
+                    context.contentResolver.openInputStream(Uri.parse(uri))?.use { stream -> BitmapFactory.decodeStream(stream) }
                 }
             }.getOrNull()
         }
@@ -693,18 +697,50 @@ private fun OverlayTimelinePanel(
                             .background(if (selectedLayerId == layer.id) Accent else Color(0xFF58634A))
                             .border(if (selectedLayerId == layer.id) 2.dp else 0.dp, if (selectedLayerId == layer.id) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
                             .pointerInput(layer.id, zoom) {
+                                var pendingStart = layer.startTimelineMs
                                 detectDragGestures(
-                                    onDragStart = { onSelect(layer.id) },
-                                    onDragEnd = { },
+                                    onDragStart = {
+                                        pendingStart = layer.startTimelineMs
+                                        onSelect(layer.id)
+                                    },
                                     onDrag = { change, drag ->
                                         change.consume()
                                         val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
-                                        onMove(layer.id, layer.startTimelineMs + deltaMs)
+                                        pendingStart += deltaMs
+                                        onMove(layer.id, pendingStart)
                                     }
                                 )
                             },
                         contentAlignment = Alignment.Center
                     ) {
+                        Box(
+                            modifier = Modifier.align(Alignment.CenterStart).width(6.dp).height(42.dp)
+                                .pointerInput(layer.id, layer.startTimelineMs, zoom) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
+                                        onTrim(
+                                            layer.id,
+                                            (layer.startTimelineMs + deltaMs).coerceIn(0L, layer.endTimelineMs - 1L),
+                                            layer.endTimelineMs
+                                        )
+                                    }
+                                }
+                        )
+                        Box(
+                            modifier = Modifier.align(Alignment.CenterEnd).width(6.dp).height(42.dp)
+                                .pointerInput(layer.id, layer.endTimelineMs, zoom) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        val deltaMs = (drag.x / (zoom * density.density) * 1000f).toLong()
+                                        onTrim(
+                                            layer.id,
+                                            layer.startTimelineMs,
+                                            (layer.endTimelineMs + deltaMs).coerceIn(layer.startTimelineMs + 1L, durationMs)
+                                        )
+                                    }
+                                }
+                        )
                         Text(
                             text = (if (layer.type == OverlayType.TEXT) "T " else "▧ ") + layer.name,
                             color = if (selectedLayerId == layer.id) Color.Black else Color.White,
