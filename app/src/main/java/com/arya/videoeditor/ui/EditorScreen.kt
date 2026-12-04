@@ -143,7 +143,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         onDispose { player.release() }
     }
 
-    LaunchedEffect(project.clips.map { it.id to it.trimStartMs to it.trimEndMs }) {
+    LaunchedEffect(project.clips.map { Triple(it.id, it.sourceUri, it.trimStartMs to it.trimEndMs) }) {
         if (project.clips.isNotEmpty()) {
             val wasPlaying = player.isPlaying
             val items = project.clips.map { clip ->
