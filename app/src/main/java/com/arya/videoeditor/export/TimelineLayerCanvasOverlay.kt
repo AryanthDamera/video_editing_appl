@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
@@ -42,6 +43,7 @@ class TimelineLayerCanvasOverlay private constructor(
     private var cachedLayoutWidth = -1
 
     override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+        canvas.drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         val localTimeMs = (presentationTimeUs / 1_000L).coerceAtLeast(0L)
         val timelineTimeMs = clipTimelineStartMs + localTimeMs
         if (!layer.isVisibleAt(timelineTimeMs)) return
