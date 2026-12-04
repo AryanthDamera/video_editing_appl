@@ -1092,13 +1092,19 @@ private fun TimelinePanel(
                                             onDragEnd = {
                                                 if (pendingStart != layer.startTimelineMs) onMoveLayer(layer.id, pendingStart)
                                             },
-                                            onDragCancel = { pendingStart = layer.startTimelineMs; previewStart = layer.startTimelineMs },
+                                            onDragCancel = {
+                                                pendingStart = layer.startTimelineMs
+                                                previewStart = layer.startTimelineMs
+                                                previewEnd = layer.endTimelineMs
+                                            },
                                             onDrag = { change, drag ->
                                                 change.consume()
                                                 totalDragPx += drag.x
                                                 pendingStart = (layer.startTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
                                                     .coerceIn(0L, (project.durationMs - layer.durationMs).coerceAtLeast(0L))
+                                                val moveDelta = pendingStart - layer.startTimelineMs
                                                 previewStart = pendingStart
+                                                previewEnd = layer.endTimelineMs + moveDelta
                                             }
                                         )
                                     },
