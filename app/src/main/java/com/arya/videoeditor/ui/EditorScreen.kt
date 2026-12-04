@@ -123,6 +123,9 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val savedProjects by viewModel.savedProjects.collectAsState()
     val timelineScroll = rememberScrollState()
     val timelineLanes = remember(project.layers) { buildOverlayLanes(project.layers) }
+    // Adjacent split pieces from the same source are played as one continuous Media3 item.
+    // This avoids decoder/item transitions at an edit point created by Split.
+    val playbackSegments = remember(project.clips) { buildPlaybackSegments(project.clips) }
     val thumbnailCache = remember(context) { ThumbnailCache(context) }
     val selectedClip = project.clips.firstOrNull { it.id == project.selectedClipId }
     val selectedLayer = project.layers.firstOrNull { it.id == project.selectedLayerId }
@@ -173,24 +176,23 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         onDispose { player.release() }
     }
 
-    LaunchedEffect(project.clips.map { Triple(it.id, it.sourceUri, it.trimStartMs to it.trimEndMs) }) {
-        if (project.clips.isNotEmpty()) {
+    LaunchedEffect(playbackSegments) {
+        if (playbackSegments.isNotEmpty()) {
             val wasPlaying = player.isPlaying
-            val items = project.clips.map { clip ->
+            val items = playbackSegments.map { segment ->
                 MediaItem.Builder()
-                    .setUri(Uri.parse(clip.sourceUri))
+                    .setUri(Uri.parse(segment.sourceUri))
                     .setClippingConfiguration(
                         MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(clip.trimStartMs)
-                            .setEndPositionMs(clip.trimEndMs)
+                            .setStartPositionMs(segment.sourceStartMs)
+                            .setEndPositionMs(segment.sourceEndMs)
                             .build()
                     )
                     .build()
             }
             player.setMediaItems(items)
             player.prepare()
-            val position = timelineToSourceTimeMs(project.clips, project.playheadMs)
-            if (position != null) player.seekTo(position.clipIndex, position.localTimeMs)
+            seekPlayerToTimeline(player, playbackSegments, project.playheadMs)
             if (wasPlaying) player.play()
         } else {
             player.clearMediaItems()
@@ -201,18 +203,17 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     LaunchedEffect(player) {
         while (true) {
             playing = player.isPlaying
-            if (player.mediaItemCount > 0 && player.currentMediaItemIndex in currentProject.clips.indices) {
-                val index = player.currentMediaItemIndex
-                val activeClip = currentProject.clips[index]
+            if (player.mediaItemCount > 0 && player.currentMediaItemIndex in playbackSegments.indices) {
+                val segment = playbackSegments[player.currentMediaItemIndex]
+                val timelineMs = segment.startTimelineMs + player.currentPosition
+                val activeClip = timelineToSourceTimeMs(currentProject.clips, timelineMs)?.clip
+                    ?: segment.clips.last()
                 player.volume = if (activeClip.isMuted) 0f else activeClip.volume
-                // Do not publish identical playhead state every 50 ms while paused.
-                // Those redundant project emissions recompose the entire timeline and
-                // compete with the main-video trim handles for the UI thread.
-                if (player.isPlaying) {
-                    val timelineMs = timelineStartForClip(currentProject.clips, index) + player.currentPosition
-                    if (kotlin.math.abs(timelineMs - currentProject.playheadMs) >= 40L) {
-                        viewModel.updatePlayheadFromPlayer(timelineMs)
-                    }
+                // Publish the playhead only while playing and only after a meaningful movement.
+                if (player.isPlaying &&
+                    kotlin.math.abs(timelineMs - currentProject.playheadMs) >= 40L
+                ) {
+                    viewModel.updatePlayheadFromPlayer(timelineMs)
                 }
             }
             delay(50L)
@@ -241,7 +242,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 onSeekRelative = { deltaMs ->
                     val target = (project.playheadMs + deltaMs).coerceIn(0L, project.durationMs)
                     viewModel.updatePlayheadFromPlayer(target)
-                    seekPlayerToTimeline(player, project, target)
+                    seekPlayerToTimeline(player, playbackSegments, target)
                 }
             )
             Row(
@@ -1296,9 +1297,57 @@ private fun SelectedClipAudio(clip: VideoClip?, onChange: (VideoClip, Boolean, F
     }
 }
 
-private fun seekPlayerToTimeline(player: ExoPlayer, project: EditorProject, timeMs: Long) {
-    val position = timelineToSourceTimeMs(project.clips, timeMs) ?: return
-    player.seekTo(position.clipIndex, position.localTimeMs)
+private data class PlaybackSegment(
+    val sourceUri: String,
+    val sourceStartMs: Long,
+    val sourceEndMs: Long,
+    val startTimelineMs: Long,
+    val clips: List<VideoClip>
+) {
+    val durationMs: Long get() = sourceEndMs - sourceStartMs
+}
+
+private fun buildPlaybackSegments(clips: List<VideoClip>): List<PlaybackSegment> {
+    val segments = mutableListOf<PlaybackSegment>()
+    var timelineStartMs = 0L
+
+    clips.forEach { clip ->
+        val previous = segments.lastOrNull()
+        val canJoinPrevious = previous != null &&
+            previous.sourceUri == clip.sourceUri &&
+            previous.sourceEndMs == clip.trimStartMs &&
+            previous.clips.last().isMuted == clip.isMuted &&
+            previous.clips.last().volume == clip.volume
+
+        if (canJoinPrevious) {
+            segments[segments.lastIndex] = previous!!.copy(
+                sourceEndMs = clip.trimEndMs,
+                clips = previous.clips + clip
+            )
+        } else {
+            segments += PlaybackSegment(
+                sourceUri = clip.sourceUri,
+                sourceStartMs = clip.trimStartMs,
+                sourceEndMs = clip.trimEndMs,
+                startTimelineMs = timelineStartMs,
+                clips = listOf(clip)
+            )
+        }
+        timelineStartMs += clip.durationMs
+    }
+    return segments
+}
+
+private fun seekPlayerToTimeline(
+    player: ExoPlayer,
+    segments: List<PlaybackSegment>,
+    timeMs: Long
+) {
+    val segmentIndex = segments.indexOfFirst { timeMs >= it.startTimelineMs && timeMs < it.startTimelineMs + it.durationMs }
+        .takeIf { it >= 0 } ?: if (timeMs >= segments.sumOf { it.durationMs }) segments.lastIndex else return
+    val segment = segments[segmentIndex]
+    val segmentPositionMs = (timeMs - segment.startTimelineMs).coerceIn(0L, segment.durationMs)
+    player.seekTo(segmentIndex, segmentPositionMs)
 }
 
 private fun formatTime(milliseconds: Long): String {
