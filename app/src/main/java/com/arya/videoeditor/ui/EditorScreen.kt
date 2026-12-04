@@ -285,17 +285,8 @@ private fun TimelinePanel(
 ) {
     val scroll = rememberScrollState()
     val density = LocalDensity.current
-    var viewportWidthPx by remember { mutableFloatStateOf(0f) }
     val contentSeconds = (project.durationMs / 1000f).coerceAtLeast(5f)
     val contentWidth = (contentSeconds * zoom).coerceAtLeast(320f).dp
-
-    LaunchedEffect(project.playheadMs, viewportWidthPx, zoom) {
-        if (viewportWidthPx > 0f && project.durationMs > 0L) {
-            val target = (project.playheadMs / 1000f * zoom * density.density - viewportWidthPx / 2f)
-                .roundToInt().coerceIn(0, scroll.maxValue)
-            scroll.scrollTo(target)
-        }
-    }
 
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth().height(144.dp).clip(RoundedCornerShape(14.dp)).background(Panel)
@@ -303,7 +294,14 @@ private fun TimelinePanel(
                 detectTransformGestures { _, _, zoomChange, _ -> onZoomChange(zoom * zoomChange) }
             }
     ) {
-        viewportWidthPx = with(density) { maxWidth.toPx() }
+        val viewportWidthPx = with(density) { maxWidth.toPx() }
+        LaunchedEffect(project.playheadMs, viewportWidthPx, zoom) {
+            if (project.durationMs > 0L) {
+                val target = (project.playheadMs / 1000f * zoom * density.density - viewportWidthPx / 2f)
+                    .roundToInt().coerceIn(0, scroll.maxValue)
+                scroll.scrollTo(target)
+            }
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier.horizontalScroll(scroll).width(contentWidth).fillMaxSize()
@@ -456,7 +454,7 @@ private fun TimelineClipCard(
                         detectDragGestures { change, drag ->
                             change.consume()
                             val delta = (drag.x / widthPx * clip.durationMs).toLong()
-                            val newStart = (clip.trimStartMs + delta).coerceIn(0L, clip.trimEndMs - 500L)
+                            val newStart = (clip.trimStartMs + delta).coerceIn(0L, clip.trimEndMs - 1L)
                             onTrim(clip, newStart, clip.trimEndMs)
                         }
                     }
@@ -468,7 +466,7 @@ private fun TimelineClipCard(
                         detectDragGestures { change, drag ->
                             change.consume()
                             val delta = (drag.x / widthPx * clip.durationMs).toLong()
-                            val newEnd = (clip.trimEndMs + delta).coerceIn(clip.trimStartMs + 500L, clip.sourceDurationMs)
+                            val newEnd = (clip.trimEndMs + delta).coerceIn(clip.trimStartMs + 1L, clip.sourceDurationMs)
                             onTrim(clip, clip.trimStartMs, newEnd)
                         }
                     }
