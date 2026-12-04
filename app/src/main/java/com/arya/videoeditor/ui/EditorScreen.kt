@@ -541,11 +541,11 @@ private fun TimelinePanel(
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier.horizontalScroll(scroll).width(timelineWidth + maxWidth).fillMaxSize()
+                    .padding(horizontal = maxWidth / 2f)
             ) {
-                Spacer(Modifier.width(maxWidth / 2f))
                 TimelineRuler(durationMs = project.durationMs, width = timelineWidth, zoom = zoom)
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(88.dp).pointerInput(project.durationMs, zoom, scroll.value) {
+                    modifier = Modifier.width(timelineWidth).height(88.dp).pointerInput(project.durationMs, zoom, scroll.value) {
                         detectTapGestures { point ->
                             val pxPerSecond = zoom * density.density
                             val time = ((scroll.value + point.x - viewportWidthPx / 2f) / pxPerSecond * 1000f).toLong()
@@ -571,7 +571,6 @@ private fun TimelinePanel(
                         Text("Import videos to build your timeline", color = MutedText, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
                     }
                 }
-                Spacer(Modifier.width(maxWidth / 2f))
             }
             Box(
                 modifier = Modifier.align(Alignment.TopCenter).width(2.dp).fillMaxSize().background(Accent.copy(alpha = 0.92f))
