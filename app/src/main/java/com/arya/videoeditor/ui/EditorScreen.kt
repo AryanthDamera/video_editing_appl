@@ -1087,7 +1087,7 @@ private fun TimelinePanel(
                                     .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs) {
                                         var pendingStart = layer.startTimelineMs
                                         var totalDragPx = 0f
-                                        detectDragGestures(
+                                        detectDragGesturesAfterLongPress(
                                             onDragStart = { pendingStart = layer.startTimelineMs; totalDragPx = 0f; onSelectLayer(layer.id) },
                                             onDragEnd = {
                                                 if (pendingStart != layer.startTimelineMs) onMoveLayer(layer.id, pendingStart)
