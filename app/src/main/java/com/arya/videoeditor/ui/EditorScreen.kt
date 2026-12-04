@@ -378,6 +378,10 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                         onMoveLayer = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
                         onTrimLayer = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) },
                         onSeek = { time ->
+                            // Manual timeline scrubbing always takes control from playback.
+                            // Pause first so the player cannot advance over the user's seek.
+                            player.pause()
+                            playing = false
                             viewModel.updatePlayheadFromPlayer(time)
                             seekPlayerToTimeline(player, playbackSegments, time)
                         }
