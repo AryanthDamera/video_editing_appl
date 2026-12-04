@@ -257,6 +257,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 },
                 onTogglePlay = { if (player.isPlaying) player.pause() else player.play() },
                 onSeekRelative = { deltaMs ->
+                    player.pause()
+                    playing = false
                     val target = (project.playheadMs + deltaMs).coerceIn(0L, project.durationMs)
                     viewModel.updatePlayheadFromPlayer(target)
                     seekPlayerToTimeline(player, playbackSegments, target)
@@ -368,15 +370,37 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                             zoom = it.coerceIn(20f, 160f)
                             viewModel.dispatch(EditorAction.SetZoom(zoom), recordHistory = false)
                         },
-                        onSelect = { viewModel.dispatch(EditorAction.SelectClip(it), recordHistory = false) },
+                        onSelect = {
+                            player.pause()
+                            playing = false
+                            viewModel.dispatch(EditorAction.SelectClip(it), recordHistory = false)
+                        },
                         onMove = { from, to ->
+                            player.pause()
+                            playing = false
                             val safeTarget = to.coerceIn(0, (project.clips.size - 1).coerceAtLeast(0))
                             viewModel.dispatch(EditorAction.MoveClip(from, safeTarget))
                         },
-                        onTrim = { clip, start, end -> viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end)) },
-                        onSelectLayer = { viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false) },
-                        onMoveLayer = { id, start -> viewModel.dispatch(EditorAction.MoveLayer(id, start)) },
-                        onTrimLayer = { id, start, end -> viewModel.dispatch(EditorAction.TrimLayer(id, start, end)) },
+                        onTrim = { clip, start, end ->
+                            player.pause()
+                            playing = false
+                            viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end))
+                        },
+                        onSelectLayer = {
+                            player.pause()
+                            playing = false
+                            viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false)
+                        },
+                        onMoveLayer = { id, start ->
+                            player.pause()
+                            playing = false
+                            viewModel.dispatch(EditorAction.MoveLayer(id, start))
+                        },
+                        onTrimLayer = { id, start, end ->
+                            player.pause()
+                            playing = false
+                            viewModel.dispatch(EditorAction.TrimLayer(id, start, end))
+                        },
                         onSeek = { time ->
                             // Manual timeline scrubbing always takes control from playback.
                             // Pause first so the player cannot advance over the user's seek.
