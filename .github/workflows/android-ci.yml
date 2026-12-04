@@ -41,7 +41,7 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
           set -o pipefail
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --channel=1 "platforms;android-37.0" "build-tools;37.0.0"
           # API 37.0 is installed in a versioned directory; AGP 9.x resolves
           # compileSdk 37 through the conventional android-37 directory.
           if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
