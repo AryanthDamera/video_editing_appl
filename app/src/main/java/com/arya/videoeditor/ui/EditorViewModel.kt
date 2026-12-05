@@ -313,7 +313,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 if (samples.isNotEmpty()) {
                     dispatch(EditorAction.SetLayerTrackingSamples(layer.id, clip.id, samples))
                 } else {
-                    _trackingError.value = "No tracking frames could be read from this clip."
+                    _trackingError.value =
+                        "No face or object was detected near the overlay center. Place the overlay center directly on a clearly visible target and try again."
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
