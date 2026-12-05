@@ -28,9 +28,9 @@ import kotlin.math.sqrt
  * target-specific initialization.
  */
 object ObjectTrackingEngine {
-    private const val STEP_MS = 50L
-    private const val MAX_DIMENSION = 640f
-    private const val TEMPLATE_GRID = 14
+    private const val STEP_MS = 120L
+    private const val MAX_DIMENSION = 480f
+    private const val TEMPLATE_GRID = 10
     private const val INITIAL_PICK_RADIUS = 0.24f
     private const val MIN_MATCH_SCORE = 0.48f
 
