@@ -80,8 +80,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
+import androidx.media3.common.audio.ToInt16PcmAudioProcessor
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.CompositionPlayer
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.arya.videoeditor.data.EditorAction
@@ -109,7 +118,7 @@ private val PanelSoft = Color(0xFF252821)
 private val Accent = Color(0xFFB8F36B)
 private val MutedText = Color(0xFFAEB3A7)
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalApi::class)
 @Composable
 fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val project by viewModel.project.collectAsState()
@@ -121,15 +130,9 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val exportError by viewModel.exportError.collectAsState()
     val saveStatus by viewModel.saveStatus.collectAsState()
     val context = LocalContext.current
-    val player = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            // Never insert an intentional pause between adjacent playlist items.
-            setPauseAtEndOfMediaItems(false)
-
-            // Keep the next source's opening samples ready before the current clip ends.
-            preloadConfiguration = ExoPlayer.PreloadConfiguration(5_000_000L)
-        }
-    }
+    // CompositionPlayer renders the whole timeline through one GL pipeline, so cuts between
+    // clips do not tear down and re-create a video decoder (the cause of the freeze at cuts).
+    val player: Player = remember(context) { CompositionPlayer.Builder(context).build() }
     var playing by remember { mutableStateOf(false) }
     // Keep user intent separate from isPlaying, which is false during inter-item buffering.
     var playbackRequested by remember { mutableStateOf(false) }
@@ -139,8 +142,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         Log.d(
             "AryaEditorPlayback",
             "APP_PAUSE_REQUEST source=$source requested=$playbackRequested " +
-                "state=${player.playbackState} index=${player.currentMediaItemIndex} " +
-                "positionMs=${player.currentPosition} isPlaying=${player.isPlaying}"
+                    "state=${player.playbackState} index=${player.currentMediaItemIndex} " +
+                    "positionMs=${player.currentPosition} isPlaying=${player.isPlaying}"
         )
         playbackRequested = false
         player.pause()
@@ -171,9 +174,6 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             )
         }
     }
-    // The polling coroutine lives for the lifetime of the player; always read the newest
-    // segment mapping instead of the empty list captured when the editor first opened.
-    val currentPlaybackSegments by rememberUpdatedState(playbackSegments)
     val thumbnailCache = remember(context) { ThumbnailCache(context) }
     val selectedClip = project.clips.firstOrNull { it.id == project.selectedClipId }
     val selectedLayer = project.layers.firstOrNull { it.id == project.selectedLayerId }
@@ -182,10 +182,10 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val activeVideoClip = if (selectedLayer == null) selectedClip ?: playheadVideoPosition?.clip else null
     val canSplitActiveItem = when {
         selectedLayer != null -> project.playheadMs > selectedLayer.startTimelineMs &&
-            project.playheadMs < selectedLayer.endTimelineMs
+                project.playheadMs < selectedLayer.endTimelineMs
         activeVideoClip != null && playheadVideoPosition != null ->
             playheadVideoPosition.clip.id == activeVideoClip.id &&
-                playheadVideoPosition.localTimeMs in 1 until playheadVideoPosition.clip.durationMs
+                    playheadVideoPosition.localTimeMs in 1 until playheadVideoPosition.clip.durationMs
         else -> false
     }
 
@@ -226,27 +226,16 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 Log.d(
                     "AryaEditorPlayback",
                     "$event state=${player.playbackState} index=${player.currentMediaItemIndex} " +
-                        "positionMs=${player.currentPosition} bufferedMs=${player.bufferedPosition} " +
-                        "playWhenReady=${player.playWhenReady} isPlaying=${player.isPlaying} " +
-                        "isLoading=${player.isLoading} suppression=${player.playbackSuppressionReason}"
+                            "positionMs=${player.currentPosition} bufferedMs=${player.bufferedPosition} " +
+                            "playWhenReady=${player.playWhenReady} isPlaying=${player.isPlaying} " +
+                            "isLoading=${player.isLoading} suppression=${player.playbackSuppressionReason}"
                 )
-            }
-
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                logPlaybackEvent("MEDIA_TRANSITION reason=$reason uri=${mediaItem?.localConfiguration?.uri}")
-                // Preserve continuous playback when ExoPlayer switches source videos.
-                if (currentPlaybackRequested) player.play()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 logPlaybackEvent("PLAYBACK_STATE_CHANGED")
-                // Recover from a transition that clears playWhenReady, but never restart
-                // playback after the complete playlist reaches STATE_ENDED.
-                if (playbackState == Player.STATE_READY && currentPlaybackRequested &&
-                    !player.playWhenReady
-                ) {
-                    player.play()
-                }
+                // At the end of the timeline the next Play press restarts from the beginning.
+                if (playbackState == Player.STATE_ENDED) playbackRequested = false
             }
 
             override fun onIsLoadingChanged(isLoading: Boolean) {
@@ -278,24 +267,14 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
 
     LaunchedEffect(playbackMediaKey) {
         if (playbackSegments.isNotEmpty()) {
-            val wasPlaying = playbackRequested || player.playWhenReady
-            val items = playbackSegments.map { segment ->
-                MediaItem.Builder()
-                    .setUri(Uri.parse(segment.sourceUri))
-                    .setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(segment.sourceStartMs)
-                            .setEndPositionMs(segment.sourceEndMs)
-                            .build()
-                    )
-                    .build()
-            }
-            player.setMediaItems(items)
+            val wasPlaying = playbackRequested
+            val totalMs = playbackSegments.sumOf { it.durationMs }
+            val startMs = currentProject.playheadMs.coerceIn(0L, (totalMs - 1L).coerceAtLeast(0L))
+            (player as CompositionPlayer).setComposition(buildPreviewComposition(playbackSegments), startMs)
             player.prepare()
-            seekPlayerToTimeline(player, playbackSegments, project.playheadMs)
             if (wasPlaying) player.play()
         } else {
-            player.clearMediaItems()
+            player.stop()
             playbackRequested = false
             playing = false
         }
@@ -305,17 +284,11 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         while (true) {
             // Show pause while buffering so the transport doesn't imply playback was cancelled.
             playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
-            val activePlaybackSegments = currentPlaybackSegments
-            if (player.mediaItemCount > 0 && player.currentMediaItemIndex in activePlaybackSegments.indices) {
-                val segment = activePlaybackSegments[player.currentMediaItemIndex]
-                val timelineMs = segment.startTimelineMs + player.currentPosition
-                val activeClip = timelineToSourceTimeMs(currentProject.clips, timelineMs)?.clip
-                    ?: segment.clips.last()
-                player.volume = if (activeClip.isMuted) 0f else activeClip.volume
-                // Publish the playhead only while playing and only after a meaningful movement.
-                if (player.isPlaying &&
-                    kotlin.math.abs(timelineMs - currentProject.playheadMs) >= 40L
-                ) {
+            // The composition is one flat timeline, so the player position is the timeline time.
+            if (player.isPlaying) {
+                val timelineMs = player.currentPosition
+                // Publish the playhead only after a meaningful movement.
+                if (kotlin.math.abs(timelineMs - currentProject.playheadMs) >= 40L) {
                     viewModel.updatePlayheadFromPlayer(timelineMs)
                 }
             }
@@ -346,6 +319,10 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                         pausePlayback("preview_play_pause_button")
                     } else {
                         playbackRequested = true
+                        if (player.playbackState == Player.STATE_ENDED || project.playheadMs >= project.durationMs) {
+                            viewModel.updatePlayheadFromPlayer(0L)
+                            player.seekTo(0L)
+                        }
                         player.play()
                     }
                 },
@@ -353,7 +330,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     pausePlayback("preview_relative_seek")
                     val target = (project.playheadMs + deltaMs).coerceIn(0L, project.durationMs)
                     viewModel.updatePlayheadFromPlayer(target)
-                    seekPlayerToTimeline(player, playbackSegments, target)
+                    seekPlayerToTimeline(player, target, project.durationMs)
                 }
             )
             Row(
@@ -436,7 +413,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                             // Pause first so the player cannot advance over the user's seek.
                             pausePlayback("timeline_scrub")
                             viewModel.updatePlayheadFromPlayer(time)
-                            seekPlayerToTimeline(player, playbackSegments, time)
+                            seekPlayerToTimeline(player, time, project.durationMs)
                         }
                     )
                 }
@@ -687,7 +664,7 @@ private fun TopBar(
 @Composable
 private fun PreviewPanel(
     modifier: Modifier = Modifier,
-    player: ExoPlayer,
+    player: Player,
     hasVideo: Boolean,
     isPlaying: Boolean,
     layers: List<OverlayLayer>,
@@ -713,9 +690,9 @@ private fun PreviewPanel(
                 val committed = layers.firstOrNull { it.id == selectedLayerId }
                 if (committed == null ||
                     (abs(committed.normalizedX - gesturePreviewX) < 0.0001f &&
-                     abs(committed.normalizedY - gesturePreviewY) < 0.0001f &&
-                     abs(committed.scale - gesturePreviewScale) < 0.0001f &&
-                     abs(committed.rotationDegrees - gesturePreviewRotation) < 0.0001f)
+                            abs(committed.normalizedY - gesturePreviewY) < 0.0001f &&
+                            abs(committed.scale - gesturePreviewScale) < 0.0001f &&
+                            abs(committed.rotationDegrees - gesturePreviewRotation) < 0.0001f)
                 ) {
                     gesturePreviewActive = false
                 }
@@ -775,7 +752,7 @@ private fun PreviewPanel(
                                     }
                                     val hasPositionChange = dx != 0f || dy != 0f
                                     val hasTwoFingerChange = pointers.size >= 2 &&
-                                        (zoomFactor != 1f || angleDelta != 0f)
+                                            (zoomFactor != 1f || angleDelta != 0f)
                                     if (hasPositionChange || hasTwoFingerChange) {
                                         // One finger moves the selected layer. With two fingers,
                                         // centroid movement also repositions while distance/angle
@@ -1149,111 +1126,111 @@ private fun TimelinePanel(
                     ) {
                         lane.layers.forEach { layer ->
                             key(layer.id) {
-                            var previewStart by remember(layer.id) { mutableStateOf(layer.startTimelineMs) }
-                            var previewEnd by remember(layer.id) { mutableStateOf(layer.endTimelineMs) }
-                            LaunchedEffect(layer.startTimelineMs, layer.endTimelineMs) {
-                                previewStart = layer.startTimelineMs
-                                previewEnd = layer.endTimelineMs
-                            }
-                            val left = (previewStart / 1000f * zoom).dp
-                            val width = ((previewEnd - previewStart) / 1000f * zoom).coerceAtLeast(42f).dp
-                            Box(
-                                modifier = Modifier.offset(x = left, y = 3.dp)
-                                    .width(width).height(32.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (selectedLayerId == layer.id) Accent else Color(0xFF58634A))
-                                    .border(
-                                        if (selectedLayerId == layer.id) 2.dp else 0.dp,
-                                        if (selectedLayerId == layer.id) Color.White else Color.Transparent,
-                                        RoundedCornerShape(5.dp)
-                                    )
-                                    .pointerInput(layer.id) {
-                                        detectTapGestures(onTap = { onSelectLayer(layer.id) })
-                                    }
-                                    .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs) {
-                                        var pendingStart = layer.startTimelineMs
-                                        var totalDragPx = 0f
-                                        detectDragGesturesAfterLongPress(
-                                            onDragStart = { pendingStart = layer.startTimelineMs; totalDragPx = 0f; onSelectLayer(layer.id) },
-                                            onDragEnd = {
-                                                if (pendingStart != layer.startTimelineMs) onMoveLayer(layer.id, pendingStart)
-                                            },
-                                            onDragCancel = {
-                                                pendingStart = layer.startTimelineMs
-                                                previewStart = layer.startTimelineMs
-                                                previewEnd = layer.endTimelineMs
-                                            },
-                                            onDrag = { change, drag ->
-                                                change.consume()
-                                                totalDragPx += drag.x
-                                                pendingStart = (layer.startTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
-                                                    .coerceIn(0L, (project.durationMs - layer.durationMs).coerceAtLeast(0L))
-                                                val moveDelta = pendingStart - layer.startTimelineMs
-                                                previewStart = pendingStart
-                                                previewEnd = layer.endTimelineMs + moveDelta
-                                            }
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
+                                var previewStart by remember(layer.id) { mutableStateOf(layer.startTimelineMs) }
+                                var previewEnd by remember(layer.id) { mutableStateOf(layer.endTimelineMs) }
+                                LaunchedEffect(layer.startTimelineMs, layer.endTimelineMs) {
+                                    previewStart = layer.startTimelineMs
+                                    previewEnd = layer.endTimelineMs
+                                }
+                                val left = (previewStart / 1000f * zoom).dp
+                                val width = ((previewEnd - previewStart) / 1000f * zoom).coerceAtLeast(42f).dp
                                 Box(
-                                    Modifier.align(Alignment.CenterStart).width(minOf(18.dp, width / 2f)).height(32.dp)
+                                    modifier = Modifier.offset(x = left, y = 3.dp)
+                                        .width(width).height(32.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(if (selectedLayerId == layer.id) Accent else Color(0xFF58634A))
+                                        .border(
+                                            if (selectedLayerId == layer.id) 2.dp else 0.dp,
+                                            if (selectedLayerId == layer.id) Color.White else Color.Transparent,
+                                            RoundedCornerShape(5.dp)
+                                        )
+                                        .pointerInput(layer.id) {
+                                            detectTapGestures(onTap = { onSelectLayer(layer.id) })
+                                        }
                                         .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs) {
                                             var pendingStart = layer.startTimelineMs
                                             var totalDragPx = 0f
-                                            detectDragGestures(
+                                            detectDragGesturesAfterLongPress(
                                                 onDragStart = { pendingStart = layer.startTimelineMs; totalDragPx = 0f; onSelectLayer(layer.id) },
                                                 onDragEnd = {
-                                                    if (pendingStart != layer.startTimelineMs) onTrimLayer(layer.id, pendingStart, layer.endTimelineMs)
+                                                    if (pendingStart != layer.startTimelineMs) onMoveLayer(layer.id, pendingStart)
                                                 },
-                                                onDragCancel = { pendingStart = layer.startTimelineMs; previewStart = layer.startTimelineMs },
+                                                onDragCancel = {
+                                                    pendingStart = layer.startTimelineMs
+                                                    previewStart = layer.startTimelineMs
+                                                    previewEnd = layer.endTimelineMs
+                                                },
                                                 onDrag = { change, drag ->
                                                     change.consume()
                                                     totalDragPx += drag.x
-                                                    val minimumDuration = minOf(100L, layer.durationMs.coerceAtLeast(1L))
                                                     pendingStart = (layer.startTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
-                                                        .coerceIn(0L, (layer.endTimelineMs - minimumDuration).coerceAtLeast(0L))
+                                                        .coerceIn(0L, (project.durationMs - layer.durationMs).coerceAtLeast(0L))
+                                                    val moveDelta = pendingStart - layer.startTimelineMs
                                                     previewStart = pendingStart
+                                                    previewEnd = layer.endTimelineMs + moveDelta
                                                 }
                                             )
                                         },
-                                    contentAlignment = Alignment.CenterStart
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(Modifier.width(7.dp).height(32.dp).background(Accent.copy(alpha = 0.95f)))
+                                    Box(
+                                        Modifier.align(Alignment.CenterStart).width(minOf(18.dp, width / 2f)).height(32.dp)
+                                            .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs) {
+                                                var pendingStart = layer.startTimelineMs
+                                                var totalDragPx = 0f
+                                                detectDragGestures(
+                                                    onDragStart = { pendingStart = layer.startTimelineMs; totalDragPx = 0f; onSelectLayer(layer.id) },
+                                                    onDragEnd = {
+                                                        if (pendingStart != layer.startTimelineMs) onTrimLayer(layer.id, pendingStart, layer.endTimelineMs)
+                                                    },
+                                                    onDragCancel = { pendingStart = layer.startTimelineMs; previewStart = layer.startTimelineMs },
+                                                    onDrag = { change, drag ->
+                                                        change.consume()
+                                                        totalDragPx += drag.x
+                                                        val minimumDuration = minOf(100L, layer.durationMs.coerceAtLeast(1L))
+                                                        pendingStart = (layer.startTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
+                                                            .coerceIn(0L, (layer.endTimelineMs - minimumDuration).coerceAtLeast(0L))
+                                                        previewStart = pendingStart
+                                                    }
+                                                )
+                                            },
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Box(Modifier.width(7.dp).height(32.dp).background(Accent.copy(alpha = 0.95f)))
+                                    }
+                                    Box(
+                                        Modifier.align(Alignment.CenterEnd).width(minOf(18.dp, width / 2f)).height(32.dp)
+                                            .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs, project.durationMs) {
+                                                var pendingEnd = layer.endTimelineMs
+                                                var totalDragPx = 0f
+                                                detectDragGestures(
+                                                    onDragStart = { pendingEnd = layer.endTimelineMs; totalDragPx = 0f; onSelectLayer(layer.id) },
+                                                    onDragEnd = {
+                                                        if (pendingEnd != layer.endTimelineMs) onTrimLayer(layer.id, layer.startTimelineMs, pendingEnd)
+                                                    },
+                                                    onDragCancel = { pendingEnd = layer.endTimelineMs; previewEnd = layer.endTimelineMs },
+                                                    onDrag = { change, drag ->
+                                                        change.consume()
+                                                        totalDragPx += drag.x
+                                                        val minimumDuration = minOf(100L, layer.durationMs.coerceAtLeast(1L))
+                                                        pendingEnd = (layer.endTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
+                                                            .coerceIn((layer.startTimelineMs + minimumDuration).coerceAtMost(project.durationMs), project.durationMs)
+                                                        previewEnd = pendingEnd
+                                                    }
+                                                )
+                                            },
+                                        contentAlignment = Alignment.CenterEnd
+                                    ) {
+                                        Box(Modifier.width(7.dp).height(32.dp).background(Accent.copy(alpha = 0.95f)))
+                                    }
+                                    Text(
+                                        (if (layer.type == OverlayType.TEXT) "T " else "▧ ") + layer.name,
+                                        color = if (selectedLayerId == layer.id) Color.Black else Color.White,
+                                        fontSize = 9.sp,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 9.dp)
+                                    )
                                 }
-                                Box(
-                                    Modifier.align(Alignment.CenterEnd).width(minOf(18.dp, width / 2f)).height(32.dp)
-                                        .pointerInput(layer.id, zoom, layer.startTimelineMs, layer.endTimelineMs, project.durationMs) {
-                                            var pendingEnd = layer.endTimelineMs
-                                            var totalDragPx = 0f
-                                            detectDragGestures(
-                                                onDragStart = { pendingEnd = layer.endTimelineMs; totalDragPx = 0f; onSelectLayer(layer.id) },
-                                                onDragEnd = {
-                                                    if (pendingEnd != layer.endTimelineMs) onTrimLayer(layer.id, layer.startTimelineMs, pendingEnd)
-                                                },
-                                                onDragCancel = { pendingEnd = layer.endTimelineMs; previewEnd = layer.endTimelineMs },
-                                                onDrag = { change, drag ->
-                                                    change.consume()
-                                                    totalDragPx += drag.x
-                                                    val minimumDuration = minOf(100L, layer.durationMs.coerceAtLeast(1L))
-                                                    pendingEnd = (layer.endTimelineMs + (totalDragPx / (zoom * density.density) * 1000f).toLong())
-                                                        .coerceIn((layer.startTimelineMs + minimumDuration).coerceAtMost(project.durationMs), project.durationMs)
-                                                    previewEnd = pendingEnd
-                                                }
-                                            )
-                                        },
-                                    contentAlignment = Alignment.CenterEnd
-                                ) {
-                                    Box(Modifier.width(7.dp).height(32.dp).background(Accent.copy(alpha = 0.95f)))
-                                }
-                                Text(
-                                    (if (layer.type == OverlayType.TEXT) "T " else "▧ ") + layer.name,
-                                    color = if (selectedLayerId == layer.id) Color.Black else Color.White,
-                                    fontSize = 9.sp,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 9.dp)
-                                )
-                            }
                             }
                         }
                     }
@@ -1642,9 +1619,9 @@ private fun buildPlaybackSegments(clips: List<VideoClip>): List<PlaybackSegment>
         val previous = segments.lastOrNull()
         val canJoinPrevious = previous?.let {
             it.sourceUri == clip.sourceUri &&
-                it.sourceEndMs == clip.trimStartMs &&
-                it.clips.last().isMuted == clip.isMuted &&
-                it.clips.last().volume == clip.volume
+                    it.sourceEndMs == clip.trimStartMs &&
+                    it.clips.last().isMuted == clip.isMuted &&
+                    it.clips.last().volume == clip.volume
         } == true
 
         if (canJoinPrevious && previous != null) {
@@ -1666,16 +1643,45 @@ private fun buildPlaybackSegments(clips: List<VideoClip>): List<PlaybackSegment>
     return segments
 }
 
-private fun seekPlayerToTimeline(
-    player: ExoPlayer,
-    segments: List<PlaybackSegment>,
-    timeMs: Long
-) {
-    val segmentIndex = segments.indexOfFirst { timeMs >= it.startTimelineMs && timeMs < it.startTimelineMs + it.durationMs }
-        .takeIf { it >= 0 } ?: if (timeMs >= segments.sumOf { it.durationMs }) segments.lastIndex else return
-    val segment = segments[segmentIndex]
-    val segmentPositionMs = (timeMs - segment.startTimelineMs).coerceIn(0L, segment.durationMs)
-    player.seekTo(segmentIndex, segmentPositionMs)
+private fun seekPlayerToTimeline(player: Player, timeMs: Long, durationMs: Long) {
+    // The composition is a single flat timeline, so timeline time is the player position.
+    player.seekTo(timeMs.coerceIn(0L, (durationMs - 1L).coerceAtLeast(0L)))
+}
+
+// Same clip trims, mute and volume handling as export; overlays stay drawn by Compose on top.
+@OptIn(UnstableApi::class)
+private fun buildPreviewComposition(segments: List<PlaybackSegment>): Composition {
+    val items = segments.map { segment ->
+        val clip = segment.clips.last()
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.parse(segment.sourceUri))
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(segment.sourceStartMs)
+                    .setEndPositionMs(segment.sourceEndMs)
+                    .build()
+            )
+            .build()
+        val removeAudio = clip.isMuted || clip.volume <= 0f
+        val audioProcessors = mutableListOf<AudioProcessor>()
+        if (!removeAudio && clip.volume != 1f) {
+            val channelMixer = ChannelMixingAudioProcessor()
+            for (inputChannels in 1..6) {
+                channelMixer.putChannelMixingMatrix(
+                    ChannelMixingMatrix.createForConstantPower(inputChannels, 2).scaleBy(clip.volume)
+                )
+            }
+            audioProcessors += ToInt16PcmAudioProcessor()
+            audioProcessors += channelMixer
+        }
+        EditedMediaItem.Builder(mediaItem)
+            // CompositionPlayer needs the full source duration, before clipping.
+            .setDurationUs((segment.clips.first().sourceDurationMs * 1000L).coerceAtLeast(1L))
+            .setRemoveAudio(removeAudio)
+            .setEffects(Effects(audioProcessors, emptyList()))
+            .build()
+    }
+    return Composition.Builder(EditedMediaItemSequence.withAudioAndVideoFrom(items)).build()
 }
 
 private fun formatTime(milliseconds: Long): String {
