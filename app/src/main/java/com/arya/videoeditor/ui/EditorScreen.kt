@@ -123,8 +123,10 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val context = LocalContext.current
     val player = remember(context) {
         ExoPlayer.Builder(context).build().apply {
-            // Preload the beginning of the next timeline item while the current
-            // clip is playing, reducing the visible freeze when switching source videos.
+            // Never insert an intentional pause between adjacent playlist items.
+            setPauseAtEndOfMediaItems(false)
+
+            // Keep the next source's opening samples ready before the current clip ends.
             preloadConfiguration = ExoPlayer.PreloadConfiguration(5_000_000L)
         }
     }
@@ -819,6 +821,8 @@ private fun PreviewPanel(
                             this.player = player
                             useController = false
                             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            // Retain the last frame if an editor operation resets the player.
+                            setKeepContentOnPlayerReset(true)
                             setShutterBackgroundColor(android.graphics.Color.BLACK)
                         }
                     },
