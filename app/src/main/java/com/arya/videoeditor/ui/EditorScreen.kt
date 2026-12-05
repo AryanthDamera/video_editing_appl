@@ -3,6 +3,7 @@ package com.arya.videoeditor.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -207,12 +208,24 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            private fun logPlaybackEvent(event: String) {
+                Log.d(
+                    "AryaEditorPlayback",
+                    "$event state=${player.playbackState} index=${player.currentMediaItemIndex} " +
+                        "positionMs=${player.currentPosition} bufferedMs=${player.bufferedPosition} " +
+                        "playWhenReady=${player.playWhenReady} isPlaying=${player.isPlaying} " +
+                        "isLoading=${player.isLoading} suppression=${player.playbackSuppressionReason}"
+                )
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                logPlaybackEvent("MEDIA_TRANSITION reason=$reason uri=${mediaItem?.localConfiguration?.uri}")
                 // Preserve continuous playback when ExoPlayer switches source videos.
                 if (currentPlaybackRequested) player.play()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                logPlaybackEvent("PLAYBACK_STATE_CHANGED")
                 // Recover from a transition that clears playWhenReady, but never restart
                 // playback after the complete playlist reaches STATE_ENDED.
                 if (playbackState == Player.STATE_READY && currentPlaybackRequested &&
@@ -220,6 +233,26 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 ) {
                     player.play()
                 }
+            }
+
+            override fun onIsLoadingChanged(isLoading: Boolean) {
+                logPlaybackEvent("IS_LOADING_CHANGED loading=$isLoading")
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                logPlaybackEvent("PLAY_WHEN_READY_CHANGED value=$playWhenReady reason=$reason")
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                logPlaybackEvent("SUPPRESSION_CHANGED reason=$playbackSuppressionReason")
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                Log.e(
+                    "AryaEditorPlayback",
+                    "PLAYER_ERROR code=${error.errorCodeName} message=${error.message}",
+                    error
+                )
             }
         }
         player.addListener(listener)
