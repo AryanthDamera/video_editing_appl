@@ -70,6 +70,9 @@ class TimelineLayerCanvasOverlay private constructor(
 
         canvas.save()
         canvas.rotate(layer.rotationDegrees, centerX, centerY)
+        // Compose applies scale to the complete layer after measuring text/image content.
+        // Apply it to the Canvas as a transform so text wrapping remains unchanged.
+        canvas.scale(layer.scale, layer.scale, centerX, centerY)
 
         when (layer.type) {
             OverlayType.TEXT -> drawText(canvas, centerX, centerY, previewScale)
@@ -85,7 +88,7 @@ class TimelineLayerCanvasOverlay private constructor(
 
         // Compose preview uses fontSizeSp in scaled pixels, then the layer graphics transform.
         // Convert that exact preview size into export-frame pixels using the measured FIT scale.
-        val textSize = (layer.fontSizeSp * scaledDensity * previewScale * layer.scale)
+        val textSize = (layer.fontSizeSp * scaledDensity * previewScale)
             .coerceAtLeast(1f)
         val layoutWidth = ((previewWidthPx - 10f * density) * previewScale)
             .toInt().coerceAtLeast(1)
@@ -131,7 +134,7 @@ class TimelineLayerCanvasOverlay private constructor(
         val bitmap = imageBitmap ?: return
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return
 
-        val maxDimension = 112f * density * previewScale * layer.scale.coerceAtLeast(0.05f)
+        val maxDimension = 112f * density * previewScale
         val factor = min(maxDimension / bitmap.width, maxDimension / bitmap.height)
         val width = bitmap.width * factor
         val height = bitmap.height * factor
