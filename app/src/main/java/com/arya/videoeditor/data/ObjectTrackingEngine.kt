@@ -59,6 +59,7 @@ object ObjectTrackingEngine {
                 .build()
         )
         val samples = mutableListOf<TrackingSample>()
+        var objectModelFailure: Exception? = null
         try {
             retriever.setDataSource(context, Uri.parse(sourceUri))
             var targetKind: Kind? = null
@@ -84,8 +85,17 @@ object ObjectTrackingEngine {
                     Tasks.await(faceDetector.process(input)).forEach { face ->
                         found += face.boundingBox.candidate(Kind.FACE, bitmap.width, bitmap.height)
                     }
-                    Tasks.await(objectDetector.process(input)).forEach { obj ->
+                    val detectedObjects = try {
+                        Tasks.await(objectDetector.process(input))
+                    } catch (error: Exception) {
+                        objectModelFailure = error
+                        emptyList()
+                    }
+                    detectedObjects.forEach { obj ->
                         found += obj.boundingBox.candidate(Kind.OBJECT, bitmap.width, bitmap.height)
+                    }
+                    if (found.isEmpty() && objectModelFailure != null) {
+                        throw objectModelFailure!!
                     }
 
                     if (targetKind == null) {
