@@ -71,9 +71,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -130,6 +132,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val exportError by viewModel.exportError.collectAsState()
     val saveStatus by viewModel.saveStatus.collectAsState()
     val context = LocalContext.current
+    var previewSizePx by remember { mutableStateOf(IntSize.Zero) }
     // CompositionPlayer renders the whole timeline through one GL pipeline, so cuts between
     // clips do not tear down and re-create a video decoder (the cause of the freeze at cuts).
     val player: Player = remember(context) { CompositionPlayer.Builder(context).build() }
@@ -197,7 +200,11 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     ) { uri -> if (uri != null) viewModel.replaceSelectedVideo(uri) }
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4")
-    ) { uri -> if (uri != null) viewModel.exportProject(uri) }
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportProject(uri, previewSizePx.width.toFloat(), previewSizePx.height.toFloat())
+        }
+    }
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -301,6 +308,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             TopBar(project.name, saveStatus, viewModel.canUndo(), viewModel.canRedo(), viewModel::undo, viewModel::redo, onProjects = { showProjectManager = true })
             PreviewPanel(
                 modifier = Modifier.fillMaxWidth().weight(1f),
+                onPreviewSizeChanged = { previewSizePx = it },
                 player = player,
                 hasVideo = project.clips.isNotEmpty(),
                 isPlaying = playing,
@@ -345,7 +353,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = { exportLauncher.launch("AryaEditor.mp4") },
-                        enabled = project.clips.isNotEmpty() && !exporting,
+                        enabled = project.clips.isNotEmpty() && !exporting && previewSizePx.width > 0 && previewSizePx.height > 0,
                         colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
                     ) { Text(if (exporting) "Exporting…" else "Export") }
                 }
@@ -664,6 +672,7 @@ private fun TopBar(
 @Composable
 private fun PreviewPanel(
     modifier: Modifier = Modifier,
+    onPreviewSizeChanged: (IntSize) -> Unit,
     player: Player,
     hasVideo: Boolean,
     isPlaying: Boolean,
@@ -700,6 +709,7 @@ private fun PreviewPanel(
         }
         BoxWithConstraints(
             modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.Black)
+                .onSizeChanged(onPreviewSizeChanged)
                 .pointerInput(selectedLayerId) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
