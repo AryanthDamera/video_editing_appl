@@ -308,6 +308,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     LaunchedEffect(playbackMediaKey) {
         if (playbackSegments.isNotEmpty()) {
             val wasPlaying = playbackRequested || activePlayer.playWhenReady
+            primaryPlayer.pause()
+            standbyPlayer.pause()
             val items = buildPlaybackMediaItems(playbackSegments)
             activePlayer = primaryPlayer
             primaryPlayer.setMediaItems(items)
@@ -323,6 +325,8 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             }
             if (wasPlaying) primaryPlayer.play()
         } else {
+            primaryPlayer.pause()
+            standbyPlayer.pause()
             primaryPlayer.clearMediaItems()
             standbyPlayer.clearMediaItems()
             activePlayer = primaryPlayer
@@ -1736,6 +1740,7 @@ private fun seekAndPreloadNext(
     seekPlayerToTimeline(active, segments, timeMs)
     val items = buildPlaybackMediaItems(segments)
     val nextIndex = segmentIndex + 1
+    standby.pause()
     if (nextIndex in items.indices) {
         standby.setMediaItems(items, nextIndex, 0L)
         standby.prepare()
