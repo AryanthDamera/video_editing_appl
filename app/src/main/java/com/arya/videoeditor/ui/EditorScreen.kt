@@ -121,21 +121,15 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val exportError by viewModel.exportError.collectAsState()
     val saveStatus by viewModel.saveStatus.collectAsState()
     val context = LocalContext.current
-    val primaryPlayer = remember(context) {
+    val player = remember(context) {
         ExoPlayer.Builder(context).build().apply {
+            // Never insert an intentional pause between adjacent playlist items.
             setPauseAtEndOfMediaItems(false)
+
+            // Keep the next source's opening samples ready before the current clip ends.
             preloadConfiguration = ExoPlayer.PreloadConfiguration(5_000_000L)
         }
     }
-    val standbyPlayer = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            setPauseAtEndOfMediaItems(false)
-            preloadConfiguration = ExoPlayer.PreloadConfiguration(5_000_000L)
-        }
-    }
-    var activePlayer by remember(primaryPlayer) { mutableStateOf(primaryPlayer) }
-    val player = activePlayer
-    val currentActivePlayer by rememberUpdatedState(activePlayer)
     var playing by remember { mutableStateOf(false) }
     // Keep user intent separate from isPlaying, which is false during inter-item buffering.
     var playbackRequested by remember { mutableStateOf(false) }
@@ -226,58 +220,37 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
         }
     }
 
-    DisposableEffect(primaryPlayer, standbyPlayer) {
-        fun attemptPrewarmedHandoff() {
-            if (!currentPlaybackRequested) return
-            val outgoing = currentActivePlayer
-            val incoming = if (outgoing === primaryPlayer) standbyPlayer else primaryPlayer
-            val nextIndex = outgoing.currentMediaItemIndex
-            if (nextIndex >= 0 &&
-                incoming.currentMediaItemIndex == nextIndex &&
-                incoming.playbackState == Player.STATE_READY
-            ) {
-                val segment = currentPlaybackSegments.getOrNull(nextIndex)
-                val activeClip = segment?.clips?.firstOrNull()
-                incoming.volume = if (activeClip?.isMuted == true) 0f else activeClip?.volume ?: 1f
-                activePlayer = incoming
-                incoming.play()
-                outgoing.pause()
-                val followingIndex = nextIndex + 1
-                if (followingIndex < outgoing.mediaItemCount) {
-                    outgoing.seekTo(followingIndex, 0L)
-                    outgoing.prepare()
-                }
-                Log.d("AryaEditorPlayback", "PREWARMED_HANDOFF index=$nextIndex")
-            }
-        }
-
-        fun listenerFor(source: ExoPlayer) = object : Player.Listener {
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
             private fun logPlaybackEvent(event: String) {
                 Log.d(
                     "AryaEditorPlayback",
-                    "$event state=${source.playbackState} index=${source.currentMediaItemIndex} " +
-                        "positionMs=${source.currentPosition} bufferedMs=${source.bufferedPosition} " +
-                        "playWhenReady=${source.playWhenReady} isPlaying=${source.isPlaying} " +
-                        "isLoading=${source.isLoading} suppression=${source.playbackSuppressionReason}"
+                    "$event state=${player.playbackState} index=${player.currentMediaItemIndex} " +
+                        "positionMs=${player.currentPosition} bufferedMs=${player.bufferedPosition} " +
+                        "playWhenReady=${player.playWhenReady} isPlaying=${player.isPlaying} " +
+                        "isLoading=${player.isLoading} suppression=${player.playbackSuppressionReason}"
                 )
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 logPlaybackEvent("MEDIA_TRANSITION reason=$reason uri=${mediaItem?.localConfiguration?.uri}")
-                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) attemptPrewarmedHandoff()
+                // Preserve continuous playback when ExoPlayer switches source videos.
+                if (currentPlaybackRequested) player.play()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 logPlaybackEvent("PLAYBACK_STATE_CHANGED")
-                attemptPrewarmedHandoff()
-                if (currentActivePlayer === source && playbackState == Player.STATE_READY &&
-                    currentPlaybackRequested && !source.playWhenReady
-                ) source.play()
+                // Recover from a transition that clears playWhenReady, but never restart
+                // playback after the complete playlist reaches STATE_ENDED.
+                if (playbackState == Player.STATE_READY && currentPlaybackRequested &&
+                    !player.playWhenReady
+                ) {
+                    player.play()
+                }
             }
 
             override fun onIsLoadingChanged(isLoading: Boolean) {
                 logPlaybackEvent("IS_LOADING_CHANGED loading=$isLoading")
-                attemptPrewarmedHandoff()
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -289,47 +262,40 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                Log.e("AryaEditorPlayback", "PLAYER_ERROR code=${error.errorCodeName} message=${error.message}", error)
+                Log.e(
+                    "AryaEditorPlayback",
+                    "PLAYER_ERROR code=${error.errorCodeName} message=${error.message}",
+                    error
+                )
             }
         }
-
-        val primaryListener = listenerFor(primaryPlayer)
-        val standbyListener = listenerFor(standbyPlayer)
-        primaryPlayer.addListener(primaryListener)
-        standbyPlayer.addListener(standbyListener)
+        player.addListener(listener)
         onDispose {
-            primaryPlayer.removeListener(primaryListener)
-            standbyPlayer.removeListener(standbyListener)
-            primaryPlayer.release()
-            standbyPlayer.release()
+            player.removeListener(listener)
+            player.release()
         }
     }
 
     LaunchedEffect(playbackMediaKey) {
         if (playbackSegments.isNotEmpty()) {
-            val wasPlaying = playbackRequested || activePlayer.playWhenReady
-            primaryPlayer.pause()
-            standbyPlayer.pause()
-            val items = buildPlaybackMediaItems(playbackSegments)
-            activePlayer = primaryPlayer
-            primaryPlayer.setMediaItems(items)
-            seekPlayerToTimeline(primaryPlayer, playbackSegments, project.playheadMs)
-            primaryPlayer.prepare()
-
-            val nextIndex = playbackSegmentIndex(playbackSegments, project.playheadMs) + 1
-            if (nextIndex in items.indices) {
-                standbyPlayer.setMediaItems(items, nextIndex, 0L)
-                standbyPlayer.prepare()
-            } else {
-                standbyPlayer.clearMediaItems()
+            val wasPlaying = playbackRequested || player.playWhenReady
+            val items = playbackSegments.map { segment ->
+                MediaItem.Builder()
+                    .setUri(Uri.parse(segment.sourceUri))
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(segment.sourceStartMs)
+                            .setEndPositionMs(segment.sourceEndMs)
+                            .build()
+                    )
+                    .build()
             }
-            if (wasPlaying) primaryPlayer.play()
+            player.setMediaItems(items)
+            player.prepare()
+            seekPlayerToTimeline(player, playbackSegments, project.playheadMs)
+            if (wasPlaying) player.play()
         } else {
-            primaryPlayer.pause()
-            standbyPlayer.pause()
-            primaryPlayer.clearMediaItems()
-            standbyPlayer.clearMediaItems()
-            activePlayer = primaryPlayer
+            player.clearMediaItems()
             playbackRequested = false
             playing = false
         }
@@ -387,7 +353,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     pausePlayback("preview_relative_seek")
                     val target = (project.playheadMs + deltaMs).coerceIn(0L, project.durationMs)
                     viewModel.updatePlayheadFromPlayer(target)
-                    seekAndPreloadNext(player, if (player === primaryPlayer) standbyPlayer else primaryPlayer, playbackSegments, target)
+                    seekPlayerToTimeline(player, playbackSegments, target)
                 }
             )
             Row(
@@ -470,7 +436,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                             // Pause first so the player cannot advance over the user's seek.
                             pausePlayback("timeline_scrub")
                             viewModel.updatePlayheadFromPlayer(time)
-                            seekAndPreloadNext(player, if (player === primaryPlayer) standbyPlayer else primaryPlayer, playbackSegments, time)
+                            seekPlayerToTimeline(player, playbackSegments, time)
                         }
                     )
                 }
@@ -1700,53 +1666,16 @@ private fun buildPlaybackSegments(clips: List<VideoClip>): List<PlaybackSegment>
     return segments
 }
 
-private fun buildPlaybackMediaItems(segments: List<PlaybackSegment>): List<MediaItem> =
-    segments.map { segment ->
-        MediaItem.Builder()
-            .setUri(Uri.parse(segment.sourceUri))
-            .setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder()
-                    .setStartPositionMs(segment.sourceStartMs)
-                    .setEndPositionMs(segment.sourceEndMs)
-                    .build()
-            )
-            .build()
-    }
-
-private fun playbackSegmentIndex(segments: List<PlaybackSegment>, timeMs: Long): Int =
-    segments.indexOfFirst { timeMs >= it.startTimelineMs && timeMs < it.startTimelineMs + it.durationMs }
-        .takeIf { it >= 0 } ?: if (timeMs >= segments.sumOf { it.durationMs }) segments.lastIndex else -1
-
 private fun seekPlayerToTimeline(
     player: ExoPlayer,
     segments: List<PlaybackSegment>,
     timeMs: Long
 ) {
-    val segmentIndex = playbackSegmentIndex(segments, timeMs)
-    if (segmentIndex < 0) return
+    val segmentIndex = segments.indexOfFirst { timeMs >= it.startTimelineMs && timeMs < it.startTimelineMs + it.durationMs }
+        .takeIf { it >= 0 } ?: if (timeMs >= segments.sumOf { it.durationMs }) segments.lastIndex else return
     val segment = segments[segmentIndex]
     val segmentPositionMs = (timeMs - segment.startTimelineMs).coerceIn(0L, segment.durationMs)
     player.seekTo(segmentIndex, segmentPositionMs)
-}
-
-private fun seekAndPreloadNext(
-    active: ExoPlayer,
-    standby: ExoPlayer,
-    segments: List<PlaybackSegment>,
-    timeMs: Long
-) {
-    val segmentIndex = playbackSegmentIndex(segments, timeMs)
-    if (segmentIndex < 0) return
-    seekPlayerToTimeline(active, segments, timeMs)
-    val items = buildPlaybackMediaItems(segments)
-    val nextIndex = segmentIndex + 1
-    standby.pause()
-    if (nextIndex in items.indices) {
-        standby.setMediaItems(items, nextIndex, 0L)
-        standby.prepare()
-    } else {
-        standby.clearMediaItems()
-    }
 }
 
 private fun formatTime(milliseconds: Long): String {
