@@ -430,11 +430,14 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 canSplit = canSplitActiveItem,
                 canTrack = selectedLayer != null && !trackingInProgress,
                 isTracking = trackingInProgress,
+                canClearTracking = selectedLayer?.trackingSamples?.isNotEmpty() == true,
                 onTrack = {
                     pausePlayback("start_object_tracking")
                     viewModel.clearTrackingError()
                     viewModel.trackSelectedLayer()
                 },
+                onCancelTracking = { viewModel.cancelTracking() },
+                onClearTracking = { viewModel.clearSelectedLayerTracking() },
                 onSplit = {
                     // Stop the 50 ms playback/playhead update loop before changing the
                     // timeline. Splitting does not need a player re-prepare because adjacent
@@ -1490,7 +1493,10 @@ private fun ClipActions(
     canSplit: Boolean,
     canTrack: Boolean,
     isTracking: Boolean,
+    canClearTracking: Boolean,
     onTrack: () -> Unit,
+    onCancelTracking: () -> Unit,
+    onClearTracking: () -> Unit,
     onSplit: () -> Unit,
     onDelete: () -> Unit,
     onDuplicate: () -> Unit,
@@ -1502,7 +1508,14 @@ private fun ClipActions(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ActionButton("◎", if (isTracking) "Tracking…" else "Track", canTrack, onTrack)
+        if (isTracking) {
+            ActionButton("×", "Cancel", true, onCancelTracking)
+        } else {
+            ActionButton("◎", "Track", canTrack, onTrack)
+        }
+        if (canClearTracking && !isTracking) {
+            ActionButton("↺", "Clear", true, onClearTracking)
+        }
         ActionButton("✂", "Split", canSplit, onSplit)
         ActionButton("⇄", replaceLabel, hasSelection, onReplace)
         ActionButton("▣", "Copy", hasSelection, onDuplicate)
