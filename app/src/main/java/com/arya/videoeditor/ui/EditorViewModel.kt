@@ -275,11 +275,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun trackSelectedLayer() {
         if (_isTracking.value) return
         val snapshot = _project.value
-        val layer = snapshot.layers.firstOrNull { it.id == snapshot.selectedLayerId } ?: return
-        val position = timelineToSourceTimeMs(snapshot.clips, snapshot.playheadMs) ?: return
+        val layer = snapshot.layers.firstOrNull { it.id == snapshot.selectedLayerId }
+        if (layer == null) {
+            _trackingError.value = "Select a text or image overlay first."
+            return
+        }
+        if (!layer.isVisibleAt(snapshot.playheadMs)) {
+            _trackingError.value = "Move the playhead inside the selected overlay's timeline range."
+            return
+        }
+        val position = timelineToSourceTimeMs(snapshot.clips, snapshot.playheadMs)
+        if (position == null) {
+            _trackingError.value = "Move the playhead onto a video clip to start tracking."
+            return
+        }
         val clip = position.clip
         val startTime = position.sourceTimeMs.coerceAtLeast(clip.trimStartMs)
-        if (clip.trimEndMs <= startTime) return
+        if (clip.trimEndMs <= startTime) {
+            _trackingError.value = "There is no remaining video after the playhead to track."
+            return
+        }
 
         viewModelScope.launch {
             _isTracking.value = true
@@ -291,7 +306,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     startSourceTimeMs = startTime,
                     endSourceTimeMs = clip.trimEndMs,
                     centerX = layer.normalizedX,
-                    centerY = layer.normalizedY
+                    centerY = layer.normalizedY,
+                    boxWidth = (0.18f * layer.scale).coerceIn(0.08f, 0.5f),
+                    boxHeight = (0.18f * layer.scale).coerceIn(0.08f, 0.5f)
                 )
                 if (samples.isNotEmpty()) {
                     dispatch(EditorAction.SetLayerTrackingSamples(layer.id, clip.id, samples))
