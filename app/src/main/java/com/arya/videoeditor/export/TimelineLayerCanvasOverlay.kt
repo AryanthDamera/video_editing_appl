@@ -83,9 +83,12 @@ class TimelineLayerCanvasOverlay private constructor(
         val text = layer.text
         if (text.isBlank()) return
 
+        // Compose preview uses fontSizeSp in scaled pixels, then the layer graphics transform.
+        // Convert that exact preview size into export-frame pixels using the measured FIT scale.
         val textSize = (layer.fontSizeSp * scaledDensity * previewScale * layer.scale)
             .coerceAtLeast(1f)
-        val layoutWidth = (canvas.width * 0.9f).toInt().coerceAtLeast(1)
+        val layoutWidth = ((previewWidthPx - 10f * density) * previewScale)
+            .toInt().coerceAtLeast(1)
         if (cachedTextLayout == null || cachedTextSize != textSize || cachedLayoutWidth != layoutWidth) {
             val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = layer.colorArgb.toInt()
@@ -94,7 +97,7 @@ class TimelineLayerCanvasOverlay private constructor(
             }
             cachedTextLayout = StaticLayout.Builder
                 .obtain(text, 0, text.length, paint, layoutWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setIncludePad(false)
                 .build()
             cachedTextSize = textSize
@@ -102,8 +105,24 @@ class TimelineLayerCanvasOverlay private constructor(
         }
 
         val layout = cachedTextLayout ?: return
+        var widestLine = 0f
+        for (line in 0 until layout.lineCount) {
+            widestLine = maxOf(widestLine, layout.getLineWidth(line))
+        }
+
+        // Preview places Text at the top-start of a centered 112dp-minimum layer box,
+        // with 5dp horizontal and 3dp vertical padding. Recreate that same anchor here.
+        val horizontalPadding = 5f * density * previewScale
+        val verticalPadding = 3f * density * previewScale
+        val minimumBoxSize = 112f * density * previewScale
+        val boxWidth = maxOf(minimumBoxSize, widestLine + horizontalPadding * 2f)
+        val boxHeight = maxOf(minimumBoxSize, layout.height + verticalPadding * 2f)
+
         canvas.save()
-        canvas.translate(centerX - layoutWidth / 2f, centerY - layout.height / 2f)
+        canvas.translate(
+            centerX - boxWidth / 2f + horizontalPadding,
+            centerY - boxHeight / 2f + verticalPadding
+        )
         layout.draw(canvas)
         canvas.restore()
     }
@@ -135,10 +154,11 @@ class TimelineLayerCanvasOverlay private constructor(
             context: Context,
             layer: OverlayLayer,
             clip: VideoClip,
-            clipTimelineStartMs: Long
+            clipTimelineStartMs: Long,
+            previewWidthPx: Float,
+            previewHeightPx: Float
         ): TimelineLayerCanvasOverlay {
             val metrics = context.resources.displayMetrics
-            val previewWidth = (metrics.widthPixels - 28f * metrics.density).coerceAtLeast(1f)
             val bitmap = if (layer.type == OverlayType.IMAGE) {
                 decodeImage(context, layer.imageUri?.let(Uri::parse))
                     ?: throw IllegalStateException("Could not read image overlay: ${layer.name}. Re-add this image and export again.")
@@ -149,8 +169,8 @@ class TimelineLayerCanvasOverlay private constructor(
                 layer = layer,
                 clip = clip,
                 clipTimelineStartMs = clipTimelineStartMs,
-                previewWidthPx = previewWidth,
-                previewHeightPx = 218f * metrics.density,
+                previewWidthPx = previewWidthPx.coerceAtLeast(1f),
+                previewHeightPx = previewHeightPx.coerceAtLeast(1f),
                 density = metrics.density,
                 scaledDensity = metrics.scaledDensity,
                 imageBitmap = bitmap
