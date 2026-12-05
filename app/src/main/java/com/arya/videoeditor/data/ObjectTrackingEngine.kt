@@ -96,7 +96,9 @@ object ObjectTrackingEngine {
                     detectedObjects.forEach { obj ->
                         found += obj.boundingBox.candidate(Kind.OBJECT, obj.trackingId, bitmap.width, bitmap.height)
                     }
-                    if ((found.isEmpty() || targetKind == Kind.OBJECT) && objectModelFailure != null) {
+                    val objectModelRequired = targetKind == Kind.OBJECT ||
+                        (targetKind == null && found.none { it.kind == Kind.FACE })
+                    if (objectModelRequired && objectModelFailure != null) {
                         throw objectModelFailure!!
                     }
 
