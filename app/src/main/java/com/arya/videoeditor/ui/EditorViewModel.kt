@@ -311,8 +311,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
 
     @OptIn(UnstableApi::class)
-    fun exportProject(destinationUri: Uri) {
+    fun exportProject(destinationUri: Uri, previewWidthPx: Float, previewHeightPx: Float) {
         if (_isExporting.value) return
+        if (previewWidthPx <= 0f || previewHeightPx <= 0f) {
+            _exportError.value = "Preview is not ready. Reopen the editor and try exporting again."
+            return
+        }
         val snapshot = _project.value
         val clips = snapshot.clips
         if (clips.isEmpty()) {
@@ -369,7 +373,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                                 context = context,
                                 layer = layer,
                                 clip = clip,
-                                clipTimelineStartMs = clipTimelineStartMs
+                                clipTimelineStartMs = clipTimelineStartMs,
+                                previewWidthPx = previewWidthPx,
+                                previewHeightPx = previewHeightPx
                             )
                         }
                         val videoEffects = if (textureOverlays.isEmpty()) {
