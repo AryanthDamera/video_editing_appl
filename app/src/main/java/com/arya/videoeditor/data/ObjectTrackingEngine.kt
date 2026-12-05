@@ -86,7 +86,7 @@ object ObjectTrackingEngine {
                         found += face.boundingBox.candidate(Kind.FACE, bitmap.width, bitmap.height)
                     }
                     val detectedObjects = try {
-                        Tasks.await(objectDetector.process(input))
+                        Tasks.await(objectDetector.process(input)).also { objectModelFailure = null }
                     } catch (error: Exception) {
                         objectModelFailure = error
                         emptyList()
