@@ -16,22 +16,47 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
+/**
+ * Detector-assisted correlation tracker.
+ *
+ * ML Kit runs once to identify the target at the selected frame. A small normalized
+ * grayscale template then follows that detected region at 20 samples/second. This
+ * avoids paying for face + object neural inference on every frame while preserving
+ * target-specific initialization.
+ */
 object ObjectTrackingEngine {
-    private const val STEP_MS = 200L
-    private const val MAX_DIMENSION = 1280f
-    private const val INITIAL_RADIUS = 0.24f
-    private const val FOLLOW_RADIUS = 0.30f
+    private const val STEP_MS = 50L
+    private const val MAX_DIMENSION = 640f
+    private const val TEMPLATE_GRID = 14
+    private const val INITIAL_PICK_RADIUS = 0.24f
+    private const val MIN_MATCH_SCORE = 0.48f
 
     private enum class Kind { FACE, OBJECT }
+
     private data class Candidate(
         val kind: Kind,
-        val trackingId: Int?,
         val x: Float,
         val y: Float,
         val width: Float,
         val height: Float
+    )
+
+    private data class GrayFrame(
+        val width: Int,
+        val height: Int,
+        val pixels: IntArray
+    ) {
+        fun at(x: Int, y: Int): Float =
+            (pixels[y.coerceIn(0, height - 1) * width + x.coerceIn(0, width - 1)] and 0xff).toFloat()
+    }
+
+    private data class Template(
+        val values: FloatArray,
+        val halfWidth: Float,
+        val halfHeight: Float
     )
 
     suspend fun track(
@@ -45,12 +70,12 @@ object ObjectTrackingEngine {
         boxHeight: Float = 0.18f
     ): List<TrackingSample> = withContext(Dispatchers.IO) {
         if (endSourceTimeMs <= startSourceTimeMs) return@withContext emptyList()
+
         val retriever = MediaMetadataRetriever()
         val faceDetector = FaceDetection.getClient(
             FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
                 .setMinFaceSize(0.05f)
-                .enableTracking()
                 .build()
         )
         val objectDetector = ObjectDetection.getClient(
@@ -59,75 +84,124 @@ object ObjectTrackingEngine {
                 .enableMultipleObjects()
                 .build()
         )
-        val samples = mutableListOf<TrackingSample>()
-        var objectModelFailure: Exception? = null
+
         try {
             retriever.setDataSource(context, Uri.parse(sourceUri))
-            var targetKind: Kind? = null
-            var targetTrackingId: Int? = null
-            var x = centerX.coerceIn(0f, 1f)
-            var y = centerY.coerceIn(0f, 1f)
-            var w = boxWidth.coerceIn(0.02f, 1f)
-            var h = boxHeight.coerceIn(0.02f, 1f)
-            var time = startSourceTimeMs
+            currentCoroutineContext().ensureActive()
 
+            val firstBitmap = retriever.getFrameAtTime(
+                startSourceTimeMs * 1_000L,
+                MediaMetadataRetriever.OPTION_CLOSEST
+            ) ?: return@withContext emptyList()
+
+            val firstFrame = toGrayFrame(firstBitmap)
+            firstBitmap.recycle()
+
+            // Run neural detection only on the initial frame to establish the target ROI.
+            val initialBitmap = retriever.getFrameAtTime(
+                startSourceTimeMs * 1_000L,
+                MediaMetadataRetriever.OPTION_CLOSEST
+            ) ?: return@withContext emptyList()
+            val detectionBitmap = resize(initialBitmap, 1280f)
+            if (detectionBitmap !== initialBitmap) initialBitmap.recycle()
+
+            val candidates = mutableListOf<Candidate>()
+            try {
+                val image = InputImage.fromBitmap(detectionBitmap, 0)
+                Tasks.await(faceDetector.process(image)).forEach { face ->
+                    candidates += face.boundingBox.toCandidate(
+                        Kind.FACE, detectionBitmap.width, detectionBitmap.height
+                    )
+                }
+                val objects = try {
+                    Tasks.await(objectDetector.process(image))
+                } catch (error: Exception) {
+                    if (candidates.none { it.kind == Kind.FACE }) throw error
+                    emptyList()
+                }
+                objects.forEach { detected ->
+                    candidates += detected.boundingBox.toCandidate(
+                        Kind.OBJECT, detectionBitmap.width, detectionBitmap.height
+                    )
+                }
+            } finally {
+                detectionBitmap.recycle()
+            }
+
+            val selected = candidates.minByOrNull {
+                distance(it.x, it.y, centerX, centerY)
+            } ?: return@withContext emptyList()
+
+            if (distance(selected.x, selected.y, centerX, centerY) > INITIAL_PICK_RADIUS) {
+                return@withContext emptyList()
+            }
+
+            // Convert the detection rectangle to the correlation frame's coordinate space.
+            var x = selected.x * firstFrame.width
+            var y = selected.y * firstFrame.height
+            var halfWidth = (selected.width * firstFrame.width * 0.5f)
+                .coerceIn(5f, firstFrame.width * 0.35f)
+            var halfHeight = (selected.height * firstFrame.height * 0.5f)
+                .coerceIn(5f, firstFrame.height * 0.35f)
+            var template = makeTemplate(firstFrame, x, y, halfWidth, halfHeight)
+            val samples = mutableListOf<TrackingSample>()
+            samples += selected.toSample(startSourceTimeMs)
+
+            var time = startSourceTimeMs + STEP_MS
+            var lostCount = 0
             while (time <= endSourceTimeMs) {
                 currentCoroutineContext().ensureActive()
-                val original = retriever.getFrameAtTime(time * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
-                if (original == null) {
-                    if (targetKind != null) samples += lost(time, x, y, w, h)
+                val raw = retriever.getFrameAtTime(
+                    time * 1_000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST
+                )
+                if (raw == null) {
+                    samples += lostSample(time, x, y, halfWidth, halfHeight, firstFrame)
                     time += STEP_MS
                     continue
                 }
-                val bitmap = resize(original)
-                if (bitmap !== original) original.recycle()
-                try {
-                    val input = InputImage.fromBitmap(bitmap, 0)
-                    val found = mutableListOf<Candidate>()
-                    Tasks.await(faceDetector.process(input)).forEach { face ->
-                        found += face.boundingBox.candidate(Kind.FACE, face.trackingId, bitmap.width, bitmap.height)
-                    }
-                    val detectedObjects = try {
-                        Tasks.await(objectDetector.process(input)).also { objectModelFailure = null }
-                    } catch (error: Exception) {
-                        objectModelFailure = error
-                        emptyList()
-                    }
-                    detectedObjects.forEach { obj ->
-                        found += obj.boundingBox.candidate(Kind.OBJECT, obj.trackingId, bitmap.width, bitmap.height)
-                    }
-                    val objectModelRequired = targetKind == Kind.OBJECT ||
-                        (targetKind == null && found.none { it.kind == Kind.FACE })
-                    if (objectModelRequired && objectModelFailure != null) {
-                        throw objectModelFailure!!
-                    }
 
-                    if (targetKind == null) {
-                        val first = found.minByOrNull { distance(it.x, it.y, x, y) }
-                        if (first == null || distance(first.x, first.y, x, y) > INITIAL_RADIUS) {
-                            return@withContext emptyList()
+                val bitmap = resize(raw, MAX_DIMENSION)
+                if (bitmap !== raw) raw.recycle()
+                try {
+                    val frame = toGrayFrame(bitmap)
+                    val searchRadiusX = max(12f, min(frame.width * 0.14f, halfWidth * 1.1f))
+                    val searchRadiusY = max(12f, min(frame.height * 0.14f, halfHeight * 1.1f))
+                    val match = findBestMatch(frame, template, x, y, searchRadiusX, searchRadiusY)
+
+                    if (match != null && match.second >= MIN_MATCH_SCORE) {
+                        x = match.first.first
+                        y = match.first.second
+                        lostCount = 0
+
+                        // Slowly adapt to lighting/appearance changes without allowing a
+                        // weak match to corrupt the reference template.
+                        if (match.second >= 0.68f) {
+                            val updated = makeTemplate(frame, x, y, halfWidth, halfHeight)
+                            template = blend(template, updated, 0.06f)
                         }
-                        targetKind = first.kind
-                        targetTrackingId = first.trackingId
-                        x = first.x
-                        y = first.y
-                        w = first.width
-                        h = first.height
-                        samples += first.sample(time)
+                        samples += TrackingSample(
+                            sourceTimeMs = time,
+                            normalizedCenterX = (x / frame.width).coerceIn(0f, 1f),
+                            normalizedCenterY = (y / frame.height).coerceIn(0f, 1f),
+                            normalizedWidth = (halfWidth * 2f / frame.width).coerceIn(0.01f, 1f),
+                            normalizedHeight = (halfHeight * 2f / frame.height).coerceIn(0.01f, 1f)
+                        )
                     } else {
-                        val matchingKind = found.filter { it.kind == targetKind }
-                        val next = targetTrackingId?.let { id ->
-                            matchingKind.firstOrNull { it.trackingId == id }
-                        } ?: matchingKind.minByOrNull { distance(it.x, it.y, x, y) }
-                        if (next != null && distance(next.x, next.y, x, y) <= FOLLOW_RADIUS) {
-                            targetTrackingId = next.trackingId
-                            x = next.x
-                            y = next.y
-                            w = next.width
-                            h = next.height
-                            samples += next.sample(time)
-                        } else {
-                            samples += lost(time, x, y, w, h)
+                        lostCount++
+                        samples += TrackingSample(
+                            sourceTimeMs = time,
+                            normalizedCenterX = (x / frame.width).coerceIn(0f, 1f),
+                            normalizedCenterY = (y / frame.height).coerceIn(0f, 1f),
+                            normalizedWidth = (halfWidth * 2f / frame.width).coerceIn(0.01f, 1f),
+                            normalizedHeight = (halfHeight * 2f / frame.height).coerceIn(0.01f, 1f),
+                            lost = true
+                        )
+                        // Keep the last known position during a brief occlusion. Widen the
+                        // search window gradually so the same target can be reacquired.
+                        if (lostCount > 3) {
+                            halfWidth = (halfWidth * 1.03f).coerceAtMost(frame.width * 0.35f)
+                            halfHeight = (halfHeight * 1.03f).coerceAtMost(frame.height * 0.35f)
                         }
                     }
                 } finally {
@@ -135,29 +209,137 @@ object ObjectTrackingEngine {
                 }
                 time += STEP_MS
             }
+            samples
         } finally {
             faceDetector.close()
             objectDetector.close()
             retriever.release()
         }
-        samples
     }
 
-    private fun resize(bitmap: Bitmap): Bitmap {
+    private fun resize(bitmap: Bitmap, maxDimension: Float): Bitmap {
         val longest = max(bitmap.width, bitmap.height).toFloat()
-        if (longest <= MAX_DIMENSION) return bitmap
-        val ratio = MAX_DIMENSION / longest
+        if (longest <= maxDimension) return bitmap
+        val scale = maxDimension / longest
         return Bitmap.createScaledBitmap(
             bitmap,
-            (bitmap.width * ratio).toInt().coerceAtLeast(1),
-            (bitmap.height * ratio).toInt().coerceAtLeast(1),
+            (bitmap.width * scale).toInt().coerceAtLeast(1),
+            (bitmap.height * scale).toInt().coerceAtLeast(1),
             true
         )
     }
 
-    private fun Rect.candidate(kind: Kind, trackingId: Int?, imageWidth: Int, imageHeight: Int) = Candidate(
+    private fun toGrayFrame(bitmap: Bitmap): GrayFrame {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        for (i in pixels.indices) {
+            val color = pixels[i]
+            val red = (color shr 16) and 0xff
+            val green = (color shr 8) and 0xff
+            val blue = color and 0xff
+            pixels[i] = (red * 30 + green * 59 + blue * 11) / 100
+        }
+        return GrayFrame(bitmap.width, bitmap.height, pixels)
+    }
+
+    private fun makeTemplate(
+        frame: GrayFrame,
+        centerX: Float,
+        centerY: Float,
+        halfWidth: Float,
+        halfHeight: Float
+    ): Template {
+        val values = FloatArray(TEMPLATE_GRID * TEMPLATE_GRID)
+        for (row in 0 until TEMPLATE_GRID) {
+            for (column in 0 until TEMPLATE_GRID) {
+                val nx = (column + 0.5f) / TEMPLATE_GRID * 1.5f - 0.75f
+                val ny = (row + 0.5f) / TEMPLATE_GRID * 1.5f - 0.75f
+                val px = (centerX + nx * halfWidth).toInt()
+                val py = (centerY + ny * halfHeight).toInt()
+                values[row * TEMPLATE_GRID + column] = frame.at(px, py)
+            }
+        }
+        normalize(values)
+        return Template(values, halfWidth, halfHeight)
+    }
+
+    private fun findBestMatch(
+        frame: GrayFrame,
+        template: Template,
+        previousX: Float,
+        previousY: Float,
+        radiusX: Float,
+        radiusY: Float
+    ): Pair<Pair<Float, Float>, Float>? {
+        val stepX = max(2, (template.halfWidth / 10f).toInt())
+        val stepY = max(2, (template.halfHeight / 10f).toInt())
+        val centerX = previousX.toInt()
+        val centerY = previousY.toInt()
+        var bestScore = -1f
+        var bestX = centerX
+        var bestY = centerY
+
+        val minX = (centerX - radiusX.toInt()).coerceAtLeast(0)
+        val maxX = (centerX + radiusX.toInt()).coerceAtMost(frame.width - 1)
+        val minY = (centerY - radiusY.toInt()).coerceAtLeast(0)
+        val maxY = (centerY + radiusY.toInt()).coerceAtMost(frame.height - 1)
+
+        var candidateY = minY
+        while (candidateY <= maxY) {
+            var candidateX = minX
+            while (candidateX <= maxX) {
+                val values = FloatArray(TEMPLATE_GRID * TEMPLATE_GRID)
+                for (row in 0 until TEMPLATE_GRID) {
+                    for (column in 0 until TEMPLATE_GRID) {
+                        val nx = (column + 0.5f) / TEMPLATE_GRID * 1.5f - 0.75f
+                        val ny = (row + 0.5f) / TEMPLATE_GRID * 1.5f - 0.75f
+                        val px = (candidateX + nx * template.halfWidth).toInt()
+                        val py = (candidateY + ny * template.halfHeight).toInt()
+                        values[row * TEMPLATE_GRID + column] = frame.at(px, py)
+                    }
+                }
+                val score = correlation(template.values, values)
+                if (score > bestScore) {
+                    bestScore = score
+                    bestX = candidateX
+                    bestY = candidateY
+                }
+                candidateX += stepX
+            }
+            candidateY += stepY
+        }
+        return (bestX.toFloat() to bestY.toFloat()) to bestScore
+    }
+
+    private fun normalize(values: FloatArray) {
+        val mean = values.average().toFloat()
+        var energy = 0f
+        for (i in values.indices) {
+            values[i] -= mean
+            energy += values[i] * values[i]
+        }
+        val scale = sqrt(energy).coerceAtLeast(0.001f)
+        for (i in values.indices) values[i] /= scale
+    }
+
+    private fun correlation(reference: FloatArray, candidate: FloatArray): Float {
+        val normalized = candidate.copyOf()
+        normalize(normalized)
+        var score = 0f
+        for (i in reference.indices) score += reference[i] * normalized[i]
+        return score.coerceIn(-1f, 1f)
+    }
+
+    private fun blend(old: Template, fresh: Template, amount: Float): Template {
+        val values = FloatArray(old.values.size) { index ->
+            old.values[index] * (1f - amount) + fresh.values[index] * amount
+        }
+        normalize(values)
+        return Template(values, old.halfWidth, old.halfHeight)
+    }
+
+    private fun Rect.toCandidate(kind: Kind, imageWidth: Int, imageHeight: Int) = Candidate(
         kind = kind,
-        trackingId = trackingId,
         x = (((left + right) / 2f) / imageWidth).coerceIn(0f, 1f),
         y = (((top + bottom) / 2f) / imageHeight).coerceIn(0f, 1f),
         width = (width().toFloat() / imageWidth).coerceIn(0.01f, 1f),
@@ -170,7 +352,7 @@ object ObjectTrackingEngine {
         return sqrt(dx * dx + dy * dy)
     }
 
-    private fun Candidate.sample(time: Long) = TrackingSample(
+    private fun Candidate.toSample(time: Long) = TrackingSample(
         sourceTimeMs = time,
         normalizedCenterX = x,
         normalizedCenterY = y,
@@ -178,12 +360,19 @@ object ObjectTrackingEngine {
         normalizedHeight = height
     )
 
-    private fun lost(time: Long, x: Float, y: Float, width: Float, height: Float) = TrackingSample(
+    private fun lostSample(
+        time: Long,
+        x: Float,
+        y: Float,
+        halfWidth: Float,
+        halfHeight: Float,
+        frame: GrayFrame
+    ) = TrackingSample(
         sourceTimeMs = time,
-        normalizedCenterX = x,
-        normalizedCenterY = y,
-        normalizedWidth = width,
-        normalizedHeight = height,
+        normalizedCenterX = (x / frame.width).coerceIn(0f, 1f),
+        normalizedCenterY = (y / frame.height).coerceIn(0f, 1f),
+        normalizedWidth = (halfWidth * 2f / frame.width).coerceIn(0.01f, 1f),
+        normalizedHeight = (halfHeight * 2f / frame.height).coerceIn(0.01f, 1f),
         lost = true
     )
 }
