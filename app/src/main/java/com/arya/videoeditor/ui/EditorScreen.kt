@@ -486,6 +486,30 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 },
                 replaceLabel = if (selectedLayer?.type == OverlayType.TEXT) "Edit" else "Replace"
             )
+            SelectedOverlayControls(
+                layer = selectedLayer,
+                onTextChange = { layer, text ->
+                    viewModel.dispatch(EditorAction.UpdateLayerText(layer.id, text))
+                },
+                onSplit = {
+                    pausePlayback("split_selected_overlay")
+                    viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString()))
+                },
+                onDuplicate = {
+                    viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString()))
+                },
+                onDelete = {
+                    viewModel.dispatch(EditorAction.DeleteSelectedLayer)
+                },
+                onTrack = {
+                    pausePlayback("start_object_tracking")
+                    viewModel.clearTrackingError()
+                    viewModel.trackSelectedLayer()
+                },
+                isTracking = trackingInProgress,
+                trackingError = trackingError,
+                canSplit = canSplitActiveItem && selectedLayer != null
+            )
         }
     }
     if (showProjectManager) {
@@ -1512,7 +1536,11 @@ private fun SelectedOverlayControls(
             Text("Image overlay", color = Color.White, fontSize = 12.sp)
         }
         Text(
-            text = if (layer.trackingSamples.isNotEmpty()) "Tracking data: ${layer.trackingSamples.count { !it.lost }} points" else "Place this overlay over an object, then track it",
+            text = when {
+                layer.trackingSamples.isNotEmpty() ->
+                    "Tracking: ${layer.trackingSamples.count { !it.lost }} points • ${layer.trackingSamples.count { it.lost }} lost"
+                else -> "Move the overlay center onto the object at the playhead, then start tracking"
+            },
             color = MutedText,
             fontSize = 10.sp,
             modifier = Modifier.padding(top = 5.dp)
