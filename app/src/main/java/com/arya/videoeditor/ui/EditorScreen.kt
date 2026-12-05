@@ -132,6 +132,18 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     // Keep user intent separate from isPlaying, which is false during inter-item buffering.
     var playbackRequested by remember { mutableStateOf(false) }
     val currentPlaybackRequested by rememberUpdatedState(playbackRequested)
+    // Record which editor interaction explicitly pauses playback. This is diagnostic only.
+    val pausePlayback: (String) -> Unit = { source ->
+        Log.d(
+            "AryaEditorPlayback",
+            "APP_PAUSE_REQUEST source=$source requested=$playbackRequested " +
+                "state=${player.playbackState} index=${player.currentMediaItemIndex} " +
+                "positionMs=${player.currentPosition} isPlaying=${player.isPlaying}"
+        )
+        playbackRequested = false
+        player.pause()
+        playing = false
+    }
     var zoom by remember { mutableFloatStateOf(project.zoom) }
     var showTextDialog by remember { mutableStateOf(false) }
     var textDraft by remember { mutableStateOf("Text") }
@@ -329,17 +341,14 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                 },
                 onTogglePlay = {
                     if (playbackRequested) {
-                        playbackRequested = false
-                        player.pause()
+                        pausePlayback("preview_play_pause_button")
                     } else {
                         playbackRequested = true
                         player.play()
                     }
                 },
                 onSeekRelative = { deltaMs ->
-                    playbackRequested = false
-                    player.pause()
-                    playing = false
+                    pausePlayback("preview_relative_seek")
                     val target = (project.playheadMs + deltaMs).coerceIn(0L, project.durationMs)
                     viewModel.updatePlayheadFromPlayer(target)
                     seekPlayerToTimeline(player, playbackSegments, target)
@@ -396,48 +405,34 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                             viewModel.dispatch(EditorAction.SetZoom(zoom), recordHistory = false)
                         },
                         onSelect = {
-                            playbackRequested = false
-                            player.pause()
-                            playing = false
+                            pausePlayback("timeline_select_video_clip")
                             viewModel.dispatch(EditorAction.SelectClip(it), recordHistory = false)
                         },
                         onMove = { from, to ->
-                            playbackRequested = false
-                            player.pause()
-                            playing = false
+                            pausePlayback("timeline_reorder_video_clip")
                             val safeTarget = to.coerceIn(0, (project.clips.size - 1).coerceAtLeast(0))
                             viewModel.dispatch(EditorAction.MoveClip(from, safeTarget))
                         },
                         onTrim = { clip, start, end ->
-                            playbackRequested = false
-                            player.pause()
-                            playing = false
+                            pausePlayback("timeline_trim_video_clip")
                             viewModel.dispatch(EditorAction.TrimClip(clip.id, start, end))
                         },
                         onSelectLayer = {
-                            playbackRequested = false
-                            player.pause()
-                            playing = false
+                            pausePlayback("timeline_select_overlay")
                             viewModel.dispatch(EditorAction.SelectLayer(it), recordHistory = false)
                         },
                         onMoveLayer = { id, start ->
-                            playbackRequested = false
-                            player.pause()
-                            playing = false
+                            pausePlayback("timeline_move_overlay")
                             viewModel.dispatch(EditorAction.MoveLayer(id, start))
                         },
                         onTrimLayer = { id, start, end ->
-                            playbackRequested = false
-                            player.pause()
-                            playing = false
+                            pausePlayback("timeline_trim_overlay")
                             viewModel.dispatch(EditorAction.TrimLayer(id, start, end))
                         },
                         onSeek = { time ->
                             // Manual timeline scrubbing always takes control from playback.
                             // Pause first so the player cannot advance over the user's seek.
-                            playbackRequested = false
-                            player.pause()
-                            playing = false
+                            pausePlayback("timeline_scrub")
                             viewModel.updatePlayheadFromPlayer(time)
                             seekPlayerToTimeline(player, playbackSegments, time)
                         }
@@ -452,9 +447,7 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     // Stop the 50 ms playback/playhead update loop before changing the
                     // timeline. Splitting does not need a player re-prepare because adjacent
                     // pieces are kept in one playback segment.
-                    playbackRequested = false
-                    player.pause()
-                    playing = false
+                    pausePlayback("split_action")
                     if (selectedLayer != null) {
                         viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString()))
                     } else if (activeVideoClip != null) {
