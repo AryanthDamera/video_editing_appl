@@ -18,8 +18,8 @@ import kotlin.math.max
 object ObjectTrackingEngine {
     private const val FRAME_WIDTH = 160
     private const val FRAME_HEIGHT = 90
-    private const val STEP_MS = 250L
-    private const val SEARCH_RADIUS = 14
+    private const val STEP_MS = 200L
+    private const val SEARCH_RADIUS = 16
     private const val SEARCH_STEP = 2
     private const val GRID = 9
 
@@ -38,7 +38,6 @@ object ObjectTrackingEngine {
         val results = mutableListOf<TrackingSample>()
         try {
             retriever.setDataSource(context, Uri.parse(sourceUri))
-            var previousFrame: IntArray? = null
             var previousCenterX = (centerX.coerceIn(0f, 1f) * FRAME_WIDTH).toInt()
             var previousCenterY = (centerY.coerceIn(0f, 1f) * FRAME_HEIGHT).toInt()
             val halfW = max(3, (boxWidth.coerceIn(0.06f, 0.6f) * FRAME_WIDTH / 2f).toInt())
@@ -66,7 +65,7 @@ object ObjectTrackingEngine {
                         android.graphics.Color.blue(p) * 114) / 1000)
                 }
 
-                if (previousFrame == null) {
+                if (template.isEmpty()) {
                     samplePatch(gray, previousCenterX, previousCenterY, halfW, halfH, template)
                     results += TrackingSample(
                         sourceTimeMs = time,
@@ -82,6 +81,14 @@ object ObjectTrackingEngine {
                     } else {
                         previousCenterX = best.first
                         previousCenterY = best.second
+                        // Slowly adapt the appearance model after a confident match. This
+                        // tolerates gradual lighting and pose changes without replacing the
+                        // original target appearance in one noisy frame.
+                        val currentPatch = mutableListOf<Int>()
+                        samplePatch(gray, previousCenterX, previousCenterY, halfW, halfH, currentPatch)
+                        for (index in template.indices) {
+                            template[index] = (template[index] * 0.88f + currentPatch[index] * 0.12f).toInt()
+                        }
                         results += TrackingSample(
                             sourceTimeMs = time,
                             normalizedCenterX = previousCenterX / FRAME_WIDTH.toFloat(),
@@ -91,7 +98,6 @@ object ObjectTrackingEngine {
                         )
                     }
                 }
-                previousFrame = gray
                 time += STEP_MS
             }
         } finally {
@@ -157,11 +163,12 @@ fun positionAt(layer: OverlayLayer, clipId: String, sourceTimeMs: Long): LayerKe
     if (valid.isEmpty()) return null
     val before = valid.lastOrNull { it.sourceTimeMs <= sourceTimeMs }
     val after = valid.firstOrNull { it.sourceTimeMs >= sourceTimeMs }
-    if (samples.any { sample ->
-            sample.lost && sample.sourceTimeMs <= sourceTimeMs &&
-                (before == null || sample.sourceTimeMs > before.sourceTimeMs) &&
-                (after == null || sample.sourceTimeMs < after.sourceTimeMs)
-        }) return null
+    val latestLost = samples.lastOrNull { it.lost && it.sourceTimeMs <= sourceTimeMs }
+    // If confidence is lost, hold the last reliable position rather than snapping the
+    // overlay back to its untracked starting point. Tracking resumes at the next valid sample.
+    if (latestLost != null && (before == null || latestLost.sourceTimeMs > before.sourceTimeMs)) {
+        return before?.toKeyframe() ?: valid.first().toKeyframe()
+    }
     if (before == null) return valid.first().toKeyframe()
     if (after == null) return valid.last().toKeyframe()
     if (before.sourceTimeMs == after.sourceTimeMs) return before.toKeyframe()
