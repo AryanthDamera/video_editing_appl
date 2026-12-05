@@ -126,7 +126,6 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val project by viewModel.project.collectAsState()
     val currentProject by rememberUpdatedState(project)
     val trackingInProgress by viewModel.isTracking.collectAsState()
-    val trackingError by viewModel.trackingError.collectAsState()
     val exporting by viewModel.isExporting.collectAsState()
     val exportStatus by viewModel.exportStatus.collectAsState()
     val exportError by viewModel.exportError.collectAsState()
@@ -429,7 +428,13 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
             ClipActions(
                 hasSelection = activeVideoClip != null || selectedLayer != null,
                 canSplit = canSplitActiveItem,
-                onAdd = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                canTrack = selectedLayer != null && !trackingInProgress,
+                isTracking = trackingInProgress,
+                onTrack = {
+                    pausePlayback("start_object_tracking")
+                    viewModel.clearTrackingError()
+                    viewModel.trackSelectedLayer()
+                },
                 onSplit = {
                     // Stop the 50 ms playback/playhead update loop before changing the
                     // timeline. Splitting does not need a player re-prepare because adjacent
@@ -485,30 +490,6 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
                     }
                 },
                 replaceLabel = if (selectedLayer?.type == OverlayType.TEXT) "Edit" else "Replace"
-            )
-            SelectedOverlayControls(
-                layer = selectedLayer,
-                onTextChange = { layer, text ->
-                    viewModel.dispatch(EditorAction.UpdateLayerText(layer.id, text))
-                },
-                onSplit = {
-                    pausePlayback("split_selected_overlay")
-                    viewModel.dispatch(EditorAction.SplitSelectedLayer(UUID.randomUUID().toString()))
-                },
-                onDuplicate = {
-                    viewModel.dispatch(EditorAction.DuplicateSelectedLayer(UUID.randomUUID().toString()))
-                },
-                onDelete = {
-                    viewModel.dispatch(EditorAction.DeleteSelectedLayer)
-                },
-                onTrack = {
-                    pausePlayback("start_object_tracking")
-                    viewModel.clearTrackingError()
-                    viewModel.trackSelectedLayer()
-                },
-                isTracking = trackingInProgress,
-                trackingError = trackingError,
-                canSplit = canSplitActiveItem && selectedLayer != null
             )
         }
     }
@@ -1504,74 +1485,12 @@ private fun TimelineClipCard(
 }
 
 @Composable
-private fun SelectedOverlayControls(
-    layer: OverlayLayer?,
-    onTextChange: (OverlayLayer, String) -> Unit,
-    onSplit: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit,
-    onTrack: () -> Unit,
-    isTracking: Boolean,
-    trackingError: String?,
-    canSplit: Boolean
-) {
-    if (layer == null) return
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            .clip(RoundedCornerShape(12.dp)).background(Panel).padding(10.dp)
-    ) {
-        if (layer.type == OverlayType.TEXT) {
-            var draft by remember(layer.id, layer.text) { mutableStateOf(layer.text) }
-            OutlinedTextField(
-                value = draft,
-                onValueChange = {
-                    draft = it
-                    onTextChange(layer, it)
-                },
-                label = { Text("Overlay text") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        } else {
-            Text("Image overlay", color = Color.White, fontSize = 12.sp)
-        }
-        Text(
-            text = when {
-                layer.trackingSamples.isNotEmpty() ->
-                    "Tracking: ${layer.trackingSamples.count { !it.lost }} points • ${layer.trackingSamples.count { it.lost }} lost"
-                else -> "Move the overlay center onto the object at the playhead, then start tracking"
-            },
-            color = MutedText,
-            fontSize = 10.sp,
-            modifier = Modifier.padding(top = 5.dp)
-        )
-        if (trackingError != null) {
-            Text(
-                text = "Tracking failed: $trackingError",
-                color = Color(0xFFFF8A80),
-                fontSize = 11.sp,
-                modifier = Modifier.padding(top = 5.dp)
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            TextButton(onClick = onTrack, enabled = !isTracking) {
-                Text(if (isTracking) "Tracking…" else "Track object")
-            }
-            TextButton(onClick = onSplit, enabled = canSplit) { Text("Split") }
-            TextButton(onClick = onDuplicate) { Text("Duplicate") }
-            TextButton(onClick = onDelete) { Text("Delete", color = Color(0xFFFF8A80)) }
-        }
-    }
-}
-
-@Composable
 private fun ClipActions(
     hasSelection: Boolean,
     canSplit: Boolean,
-    onAdd: () -> Unit,
+    canTrack: Boolean,
+    isTracking: Boolean,
+    onTrack: () -> Unit,
     onSplit: () -> Unit,
     onDelete: () -> Unit,
     onDuplicate: () -> Unit,
@@ -1583,7 +1502,7 @@ private fun ClipActions(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ActionButton("＋", "Add", true, onAdd)
+        ActionButton("◎", if (isTracking) "Tracking…" else "Track", canTrack, onTrack)
         ActionButton("✂", "Split", canSplit, onSplit)
         ActionButton("⇄", replaceLabel, hasSelection, onReplace)
         ActionButton("▣", "Copy", hasSelection, onDuplicate)
