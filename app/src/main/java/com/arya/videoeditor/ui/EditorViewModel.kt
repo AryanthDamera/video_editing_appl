@@ -28,6 +28,8 @@ import com.arya.videoeditor.export.TimelineLayerCanvasOverlay
 import com.arya.videoeditor.data.VideoClip
 import com.arya.videoeditor.data.reduceProject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,8 +53,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val isTracking: StateFlow<Boolean> = _isTracking.asStateFlow()
     private val _trackingError = MutableStateFlow<String?>(null)
     val trackingError: StateFlow<String?> = _trackingError.asStateFlow()
+    private var trackingJob: Job? = null
 
     fun clearTrackingError() { _trackingError.value = null }
+
+    fun cancelTracking() {
+        trackingJob?.cancel()
+        _trackingError.value = "Cancelling tracking…"
+    }
+
+    fun clearSelectedLayerTracking() {
+        val layer = _project.value.layers.firstOrNull { it.id == _project.value.selectedLayerId } ?: return
+        if (layer.trackingSamples.isEmpty()) return
+        trackingJob?.cancel()
+        dispatch(EditorAction.ClearLayerTracking(layer.id))
+        _trackingError.value = null
+    }
     private val _isExporting = MutableStateFlow(false)
     val isExporting: StateFlow<Boolean> = _isExporting.asStateFlow()
     private val _exportStatus = MutableStateFlow<String?>(null)
@@ -296,7 +312,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        viewModelScope.launch {
+        trackingJob = viewModelScope.launch {
             _isTracking.value = true
             _trackingError.value = null
             try {
@@ -310,6 +326,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     boxWidth = (0.18f * layer.scale).coerceIn(0.08f, 0.5f),
                     boxHeight = (0.18f * layer.scale).coerceIn(0.08f, 0.5f)
                 )
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (samples.isNotEmpty()) {
                     dispatch(EditorAction.SetLayerTrackingSamples(layer.id, clip.id, samples))
                 } else {
@@ -331,6 +348,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } finally {
                 _isTracking.value = false
+                trackingJob = null
             }
         }
     }
