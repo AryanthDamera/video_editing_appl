@@ -89,22 +89,13 @@ object ObjectTrackingEngine {
             retriever.setDataSource(context, Uri.parse(sourceUri))
             currentCoroutineContext().ensureActive()
 
-            val firstBitmap = retriever.getFrameAtTime(
+            // Decode the first frame once. The same correctly proportioned frame is
+            // used for initial ML detection and for building the visual tracking template.
+            val detectionBitmap = retriever.getFrameAtTime(
                 startSourceTimeMs * 1_000L,
                 MediaMetadataRetriever.OPTION_CLOSEST
-            ) ?: return@withContext emptyList()
-
-            val firstFrame = toGrayFrame(firstBitmap)
-            firstBitmap.recycle()
-
-            // Run neural detection only on the initial frame to establish the target ROI.
-            val initialBitmap = retriever.getFrameAtTime(
-                startSourceTimeMs * 1_000L,
-                MediaMetadataRetriever.OPTION_CLOSEST
-            ) ?: return@withContext emptyList()
-            val detectionBitmap = resize(initialBitmap, 1280f)
-            if (detectionBitmap !== initialBitmap) initialBitmap.recycle()
-
+            )?.let { resize(it, MAX_DIMENSION) } ?: return@withContext emptyList()
+            val firstFrame = toGrayFrame(detectionBitmap)
             val candidates = mutableListOf<Candidate>()
             try {
                 val image = InputImage.fromBitmap(detectionBitmap, 0)
@@ -288,17 +279,7 @@ object ObjectTrackingEngine {
         while (candidateY <= maxY) {
             var candidateX = minX
             while (candidateX <= maxX) {
-                val values = FloatArray(TEMPLATE_GRID * TEMPLATE_GRID)
-                for (row in 0 until TEMPLATE_GRID) {
-                    for (column in 0 until TEMPLATE_GRID) {
-                        val nx = (column + 0.5f) / TEMPLATE_GRID * 1.5f - 0.75f
-                        val ny = (row + 0.5f) / TEMPLATE_GRID * 1.5f - 0.75f
-                        val px = (candidateX + nx * template.halfWidth).toInt()
-                        val py = (candidateY + ny * template.halfHeight).toInt()
-                        values[row * TEMPLATE_GRID + column] = frame.at(px, py)
-                    }
-                }
-                val score = correlation(template.values, values)
+                val score = correlationAt(frame, template, candidateX, candidateY)
                 if (score > bestScore) {
                     bestScore = score
                     bestX = candidateX
@@ -322,12 +303,31 @@ object ObjectTrackingEngine {
         for (i in values.indices) values[i] /= scale
     }
 
-    private fun correlation(reference: FloatArray, candidate: FloatArray): Float {
-        val normalized = candidate.copyOf()
-        normalize(normalized)
-        var score = 0f
-        for (i in reference.indices) score += reference[i] * normalized[i]
-        return score.coerceIn(-1f, 1f)
+    private fun correlationAt(
+        frame: GrayFrame,
+        template: Template,
+        centerX: Int,
+        centerY: Int
+    ): Float {
+        var sum = 0f
+        var sumSquares = 0f
+        var dot = 0f
+        var index = 0
+        for (row in 0 until TEMPLATE_GRID) {
+            val ny = (row + 0.5f) / TEMPLATE_GRID * 1.5f - 0.75f
+            val py = (centerY + ny * template.halfHeight).toInt()
+            for (column in 0 until TEMPLATE_GRID) {
+                val nx = (column + 0.5f) / TEMPLATE_GRID * 1.5f - 0.75f
+                val px = (centerX + nx * template.halfWidth).toInt()
+                val value = frame.at(px, py)
+                sum += value
+                sumSquares += value * value
+                dot += template.values[index++] * value
+            }
+        }
+        val count = (TEMPLATE_GRID * TEMPLATE_GRID).toFloat()
+        val variance = (sumSquares - sum * sum / count).coerceAtLeast(0.001f)
+        return (dot / sqrt(variance)).coerceIn(-1f, 1f)
     }
 
     private fun blend(old: Template, fresh: Template, amount: Float): Template {
