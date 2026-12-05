@@ -319,8 +319,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _trackingError.value = error.message?.takeIf { it.isNotBlank() }
-                    ?: "Tracking failed. Check that the video is still accessible."
+                val detail = error.message.orEmpty()
+                _trackingError.value = if (
+                    detail.contains("model", ignoreCase = true) ||
+                    detail.contains("download", ignoreCase = true)
+                ) {
+                    "Google Play Services may still be downloading the object model. Connect to the internet, wait, then retry. Face tracking uses a bundled model."
+                } else {
+                    detail.takeIf { it.isNotBlank() }
+                        ?: "Tracking failed. Check that the video is still accessible."
+                }
             } finally {
                 _isTracking.value = false
             }
