@@ -96,7 +96,7 @@ object ObjectTrackingEngine {
                     detectedObjects.forEach { obj ->
                         found += obj.boundingBox.candidate(Kind.OBJECT, obj.trackingId, bitmap.width, bitmap.height)
                     }
-                    if (found.isEmpty() && objectModelFailure != null) {
+                    if ((found.isEmpty() || targetKind == Kind.OBJECT) && objectModelFailure != null) {
                         throw objectModelFailure!!
                     }
 
@@ -118,7 +118,7 @@ object ObjectTrackingEngine {
                             matchingKind.firstOrNull { it.trackingId == id }
                         } ?: matchingKind.minByOrNull { distance(it.x, it.y, x, y) }
                         if (next != null && distance(next.x, next.y, x, y) <= FOLLOW_RADIUS) {
-                            if (targetTrackingId == null) targetTrackingId = next.trackingId
+                            targetTrackingId = next.trackingId
                             x = next.x
                             y = next.y
                             w = next.width
