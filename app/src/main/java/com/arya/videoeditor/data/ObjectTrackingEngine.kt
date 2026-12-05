@@ -27,6 +27,7 @@ object ObjectTrackingEngine {
     private enum class Kind { FACE, OBJECT }
     private data class Candidate(
         val kind: Kind,
+        val trackingId: Int?,
         val x: Float,
         val y: Float,
         val width: Float,
@@ -63,6 +64,7 @@ object ObjectTrackingEngine {
         try {
             retriever.setDataSource(context, Uri.parse(sourceUri))
             var targetKind: Kind? = null
+            var targetTrackingId: Int? = null
             var x = centerX.coerceIn(0f, 1f)
             var y = centerY.coerceIn(0f, 1f)
             var w = boxWidth.coerceIn(0.02f, 1f)
@@ -83,7 +85,7 @@ object ObjectTrackingEngine {
                     val input = InputImage.fromBitmap(bitmap, 0)
                     val found = mutableListOf<Candidate>()
                     Tasks.await(faceDetector.process(input)).forEach { face ->
-                        found += face.boundingBox.candidate(Kind.FACE, bitmap.width, bitmap.height)
+                        found += face.boundingBox.candidate(Kind.FACE, face.trackingId, bitmap.width, bitmap.height)
                     }
                     val detectedObjects = try {
                         Tasks.await(objectDetector.process(input)).also { objectModelFailure = null }
@@ -92,7 +94,7 @@ object ObjectTrackingEngine {
                         emptyList()
                     }
                     detectedObjects.forEach { obj ->
-                        found += obj.boundingBox.candidate(Kind.OBJECT, bitmap.width, bitmap.height)
+                        found += obj.boundingBox.candidate(Kind.OBJECT, obj.trackingId, bitmap.width, bitmap.height)
                     }
                     if (found.isEmpty() && objectModelFailure != null) {
                         throw objectModelFailure!!
@@ -104,15 +106,19 @@ object ObjectTrackingEngine {
                             return@withContext emptyList()
                         }
                         targetKind = first.kind
+                        targetTrackingId = first.trackingId
                         x = first.x
                         y = first.y
                         w = first.width
                         h = first.height
                         samples += first.sample(time)
                     } else {
-                        val next = found.filter { it.kind == targetKind }
-                            .minByOrNull { distance(it.x, it.y, x, y) }
+                        val matchingKind = found.filter { it.kind == targetKind }
+                        val next = targetTrackingId?.let { id ->
+                            matchingKind.firstOrNull { it.trackingId == id }
+                        } ?: matchingKind.minByOrNull { distance(it.x, it.y, x, y) }
                         if (next != null && distance(next.x, next.y, x, y) <= FOLLOW_RADIUS) {
+                            if (targetTrackingId == null) targetTrackingId = next.trackingId
                             x = next.x
                             y = next.y
                             w = next.width
@@ -147,8 +153,9 @@ object ObjectTrackingEngine {
         )
     }
 
-    private fun Rect.candidate(kind: Kind, imageWidth: Int, imageHeight: Int) = Candidate(
+    private fun Rect.candidate(kind: Kind, trackingId: Int?, imageWidth: Int, imageHeight: Int) = Candidate(
         kind = kind,
+        trackingId = trackingId,
         x = (((left + right) / 2f) / imageWidth).coerceIn(0f, 1f),
         y = (((top + bottom) / 2f) / imageHeight).coerceIn(0f, 1f),
         width = (width().toFloat() / imageWidth).coerceIn(0.01f, 1f),
