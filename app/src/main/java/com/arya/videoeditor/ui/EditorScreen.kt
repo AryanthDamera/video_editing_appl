@@ -79,6 +79,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -107,6 +108,7 @@ private val PanelSoft = Color(0xFF252821)
 private val Accent = Color(0xFFB8F36B)
 private val MutedText = Color(0xFFAEB3A7)
 
+@OptIn(UnstableApi::class)
 @Composable
 fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val project by viewModel.project.collectAsState()
@@ -118,7 +120,13 @@ fun EditorScreen(viewModel: EditorViewModel = viewModel()) {
     val exportError by viewModel.exportError.collectAsState()
     val saveStatus by viewModel.saveStatus.collectAsState()
     val context = LocalContext.current
-    val player = remember(context) { ExoPlayer.Builder(context).build() }
+    val player = remember(context) {
+        ExoPlayer.Builder(context).build().apply {
+            // Preload the beginning of the next timeline item while the current
+            // clip is playing, reducing the visible freeze when switching source videos.
+            preloadConfiguration = ExoPlayer.PreloadConfiguration(5_000_000L)
+        }
+    }
     var playing by remember { mutableStateOf(false) }
     // Keep user intent separate from isPlaying, which is false during inter-item buffering.
     var playbackRequested by remember { mutableStateOf(false) }
