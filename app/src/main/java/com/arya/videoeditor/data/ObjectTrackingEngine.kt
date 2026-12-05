@@ -91,10 +91,12 @@ object ObjectTrackingEngine {
 
             // Decode the first frame once. The same correctly proportioned frame is
             // used for initial ML detection and for building the visual tracking template.
-            val detectionBitmap = retriever.getFrameAtTime(
+            val rawInitialBitmap = retriever.getFrameAtTime(
                 startSourceTimeMs * 1_000L,
                 MediaMetadataRetriever.OPTION_CLOSEST
-            )?.let { resize(it, MAX_DIMENSION) } ?: return@withContext emptyList()
+            ) ?: return@withContext emptyList()
+            val detectionBitmap = resize(rawInitialBitmap, MAX_DIMENSION)
+            if (detectionBitmap !== rawInitialBitmap) rawInitialBitmap.recycle()
             val firstFrame = toGrayFrame(detectionBitmap)
             val candidates = mutableListOf<Candidate>()
             try {
